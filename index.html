@@ -98,7 +98,7 @@ const CHAPTERS = [
     dives: ['swoop', 'zigzag', 'loop', 'chase', 'flank'], variants: ['split', 'shield', 'kami', 'sniper'] },
 ];
 const STATS_KEY = 'bee_stats';
-const APP_VERSION = 'v3.0';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
+const APP_VERSION = 'v4';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
                              // 「玩家說還是舊版」才有辦法判斷是哪一層卡住
 
 const POWERUP_TYPES = {
@@ -185,6 +185,7 @@ let bossBullets = [];
 let paused = false;
 let difficulty = localStorage.getItem('bee_diff') || 'normal';
 if (!DIFFICULTIES[difficulty]) difficulty = 'normal';
+migrateHi();
 hiScore = loadHi();
 let killCount = 0;
 let nextLifeScore = EXTRA_LIFE_EVERY;
@@ -223,10 +224,14 @@ function diveSpeed()  { return Math.min(1.60, 0.45 + stage * 0.045 + loopBoost()
 
 // ===== 紀錄（各難度分開）=====
 function hiKey() { return 'bee_hi_' + difficulty; }
-function loadHi() {
-  const v = localStorage.getItem(hiKey());
-  if (v !== null) return parseInt(v, 10) || 0;
-  return parseInt(localStorage.getItem('bee_hi') || '0', 10) || 0;   // 舊版單一紀錄遷移
+function loadHi() { return parseInt(localStorage.getItem(hiKey()) || '0', 10) || 0; }
+// 舊版只有一個不分難度的 bee_hi。**遷移一次**，記到「當時在玩的那個難度」，其他難度從 0 開始。
+// 不能寫成「找不到就退回 bee_hi」——那樣普通難度打出來的紀錄會同時變成困難難度的紀錄。
+function migrateHi() {
+  if (localStorage.getItem('bee_hi_migrated')) return;
+  const old = localStorage.getItem('bee_hi');
+  if (old !== null && localStorage.getItem(hiKey()) === null) localStorage.setItem(hiKey(), old);
+  localStorage.setItem('bee_hi_migrated', '1');
 }
 function loadStats() {
   let s = null;
