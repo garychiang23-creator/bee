@@ -152,6 +152,43 @@ const DIFFICULTIES = {
 const DIFF_KEYS = ['easy', 'normal', 'hard'];
 const EXTRA_LIFE_EVERY = 30000;   // 每 3 萬分送 1UP
 
+// ===== 章節 =====
+// 每 5 關一章：slot 1,2 一般關｜3 加分關｜4 殲滅戰（第 2 章起）｜5 Boss
+// 章節決定：配色、編隊形狀、排數、可用俯衝路徑、解鎖的敵人變體
+const CHAPTER_LEN = 5;
+// 編隊形狀用 ASCII 畫，x = 有敵人（8 欄對齊 FORMATION_COLS）
+const FORMATIONS = {
+  classic: ['..xxxx..', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx'],
+  wedge:   ['..xxxx..', '.xxxxxx.', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx'],
+  wall:    ['.xxxxxx.', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx'],
+  arrow:   ['...xx...', '..xxxx..', '.xxxxxx.', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx'],
+  twin:    ['.xx..xx.', 'xxx..xxx', 'xxx..xxx', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx'],
+  omega:   ['xx.xx.xx', 'xxxxxxxx', '.xxxxxx.', 'xxxxxxxx', 'xxxxxxxx', 'xxxxxxxx'],
+};
+const CHAPTERS = [
+  { name: 'HIVE', zh: '蜂巢', star: '#8899aa', ui: '#ffe23a', form: 'classic', rows: 3,
+    pal: { boss: ['#ff3060', '#ffaa44'], flagger: ['#ff85b2', '#ffd0e0'], bee: ['#ffe23a', '#ffffff'] },
+    dives: ['swoop'], variants: [] },
+  { name: 'SWARM', zh: '蜂群', star: '#88aa88', ui: '#9dff6a', form: 'wedge', rows: 4,
+    pal: { boss: ['#ff6b2b', '#ffd08a'], flagger: ['#ffc247', '#fff0c0'], bee: ['#b6ff5c', '#ffffff'] },
+    dives: ['swoop', 'zigzag'], variants: ['split'] },
+  { name: 'IRONGUARD', zh: '鐵衛', star: '#8899cc', ui: '#9fd8ff', form: 'wall', rows: 4,
+    pal: { boss: ['#5b6bff', '#c8d0ff'], flagger: ['#3fd0b8', '#c8fff0'], bee: ['#6fd8ff', '#ffffff'] },
+    dives: ['swoop', 'zigzag', 'loop'], variants: ['split', 'shield'] },
+  { name: 'HORNET', zh: '黃蜂', star: '#bb9977', ui: '#ff8a3d', form: 'arrow', rows: 5,
+    pal: { boss: ['#ff2f6d', '#ffb0c8'], flagger: ['#ff8a3d', '#ffd8b0'], bee: ['#ffe066', '#ffffff'] },
+    dives: ['swoop', 'zigzag', 'loop', 'chase'], variants: ['split', 'shield', 'kami'] },
+  { name: 'QUEENSGATE', zh: '蜂后禁區', star: '#cc88aa', ui: '#ff6fae', form: 'twin', rows: 5,
+    pal: { boss: ['#c44bff', '#e8c0ff'], flagger: ['#ff6fae', '#ffd0e4'], bee: ['#66e0d0', '#ffffff'] },
+    dives: ['swoop', 'zigzag', 'loop', 'chase', 'flank'], variants: ['split', 'shield', 'kami', 'sniper'] },
+  { name: 'OMEGA', zh: '終焉', star: '#cc7788', ui: '#ff4444', form: 'omega', rows: 5,
+    pal: { boss: ['#ff2020', '#ffcc66'], flagger: ['#ff7a00', '#ffd28a'], bee: ['#ffee55', '#ffffff'] },
+    dives: ['swoop', 'zigzag', 'loop', 'chase', 'flank'], variants: ['split', 'shield', 'kami', 'sniper'] },
+];
+const STATS_KEY = 'bee_stats';
+const APP_VERSION = 'v3.0';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
+                             // 「玩家說還是舊版」才有辦法判斷是哪一層卡住
+
 const POWERUP_TYPES = {
   spread: { color: '#ff66aa', label: 'P', desc: 'SPREAD',  duration: 12 },
   shield: { color: '#66ddff', label: 'S', desc: 'SHIELD',  duration: 0 },
@@ -187,7 +224,7 @@ ctx.imageSmoothingEnabled = false;
 let state = 'start';
 let stage = 1;
 let score = 0;
-let hiScore = parseInt(localStorage.getItem('bee_hi') || '0', 10);
+let hiScore = 0;   // 依難度載入，見 loadHi()／setDifficulty()
 let lives = 3;
 let lastTime = 0;
 let stateTimer = 0;
@@ -230,6 +267,7 @@ let bossBullets = [];
 let paused = false;
 let difficulty = localStorage.getItem('bee_diff') || 'normal';
 if (!DIFFICULTIES[difficulty]) difficulty = 'normal';
+hiScore = loadHi();
 let killCount = 0;
 let nextLifeScore = EXTRA_LIFE_EVERY;
 let sessionStartHi = hiScore;
@@ -239,9 +277,64 @@ let shake = 0;
 let bombFlash = 0;
 let stageBanner = { text: '', sub: '', color: '#fff', timer: 0 };
 
+// 殲滅戰 / Boss 雷射 / 命中率統計 / 關卡結算
+let onslaught = null;
+let bossLaser = null;
+let shotsFired = 0, shotsHit = 0;
+let stageFired = 0, stageHit = 0, stageDamaged = false, stageT = 0;
+let stageResult = null;
+let perfectCount = 0;
+let stats = loadStats();
+
+// ===== 章節查詢 =====
+function chapterIdx(s) { return Math.floor(((s === undefined ? stage : s) - 1) / CHAPTER_LEN); }
+function chapterLoop(s) { return Math.floor(chapterIdx(s) / CHAPTERS.length); }   // 第幾輪循環（0 起）
+function chapterCfg(s) { return CHAPTERS[chapterIdx(s) % CHAPTERS.length]; }
+function stageSlot(s) { return ((s - 1) % CHAPTER_LEN) + 1; }
+
+// ===== 難度曲線 =====
+// 舊版三個參數分別在 stage 5/11/16 封頂，之後只剩「同時俯衝數」線性暴增＝變亂不變難。
+// 改成：關內爬升 + 跨章節（每 6 章一輪）再加壓，且每項都有可躲的上限。
+function loopBoost(s) { return chapterLoop(s); }
+function stageRows() { return Math.min(6, chapterCfg().rows + Math.min(1, loopBoost())); }
+function attackInterval() {
+  return Math.max(0.30, 2.2 - stage * 0.12 - loopBoost() * 0.12) * diffCfg().attackMult;
+}
+function maxDivers() { return Math.min(8, 1 + Math.floor(stage / 3) + loopBoost()); }
+function diveSpeed()  { return Math.min(1.60, 0.45 + stage * 0.045 + loopBoost() * 0.10); }
+
+// ===== 紀錄（各難度分開）=====
+function hiKey() { return 'bee_hi_' + difficulty; }
+function loadHi() {
+  const v = localStorage.getItem(hiKey());
+  if (v !== null) return parseInt(v, 10) || 0;
+  return parseInt(localStorage.getItem('bee_hi') || '0', 10) || 0;   // 舊版單一紀錄遷移
+}
+function loadStats() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(STATS_KEY) || 'null'); } catch (err) { s = null; }
+  if (!s || typeof s !== 'object') s = {};
+  return { maxStage: s.maxStage | 0, bestAcc: +s.bestAcc || 0,
+           bossKills: s.bossKills | 0, plays: s.plays | 0, perfect: s.perfect | 0 };
+}
+function saveStats() { try { localStorage.setItem(STATS_KEY, JSON.stringify(stats)); } catch (err) {} }
+function setDifficulty(key) {
+  if (!DIFFICULTIES[key] || key === difficulty) return;
+  difficulty = key;
+  localStorage.setItem('bee_diff', difficulty);
+  hiScore = loadHi();
+}
+function accuracy() { return shotsFired > 0 ? shotsHit / shotsFired : 0; }
+
 function diffCfg() { return DIFFICULTIES[difficulty]; }
-function enemyBulletSpeed() { return diffCfg().bulletSpeed * Math.min(1.3, 1 + (stage - 1) * 0.02); }
-function inGameState() { return state === 'playing' || state === 'boss' || state === 'challenge' || state === 'wavecleared' || state === 'tally'; }
+function enemyBulletSpeed() {
+  const cap = Math.min(1.6, 1.3 + loopBoost() * 0.15);
+  return diffCfg().bulletSpeed * Math.min(cap, 1 + (stage - 1) * 0.02);
+}
+function inGameState() {
+  return state === 'playing' || state === 'boss' || state === 'challenge' ||
+         state === 'onslaught' || state === 'wavecleared' || state === 'tally';
+}
 function togglePause() { if (!inGameState()) return; paused = !paused; sfx.pause(); }
 function showBanner(text, sub, color) { stageBanner = { text, sub, color, timer: 1.8 }; }
 function addScore(n) {
@@ -360,7 +453,7 @@ function canvasTouchStart(ev) {
     const pt = canvasPointFromEvent(ev);
     const hit = diffButtonAt(pt.x, pt.y);
     if (hit) {
-      if (difficulty !== hit) { difficulty = hit; localStorage.setItem('bee_diff', difficulty); sfx.pause(); }
+      if (difficulty !== hit) { setDifficulty(hit); sfx.pause(); }
       return;
     }
     startGame();
@@ -469,36 +562,74 @@ function startGame() {
   combo = 0; comboTimer = 0; comboPopups = [];
   powerupTimers = { spread: 0, slow: 0, rapid: 0 }; hasShield = false;
   chargeKey = false; chargeHoldTime = 0;
+  shotsFired = 0; shotsHit = 0; perfectCount = 0;
+  onslaught = null; bossLaser = null;
+  stats.plays += 1; saveStats();
   music.setPattern('normal');
   music.start();
   spawnStage();
 }
 
-function isBossStage(s)      { return s % 5 === 0; }
-function isChallengeStage(s) { return !isBossStage(s) && s % 3 === 0; }
+function isBossStage(s)      { return stageSlot(s) === CHAPTER_LEN; }
+function isChallengeStage(s) { return stageSlot(s) === 3; }
+function isOnslaughtStage(s) { return stageSlot(s) === 4 && chapterIdx(s) >= 1; }
 
 function spawnStage() {
+  stageFired = 0; stageHit = 0; stageDamaged = false; stageT = 0;
+  stageResult = null;
+  onslaught = null; bossLaser = null;
+  if (stage > stats.maxStage) { stats.maxStage = stage; saveStats(); }
   if (isBossStage(stage))      { spawnBossStage();      return; }
   if (isChallengeStage(stage)) { spawnChallengeStage(); return; }
+  if (isOnslaughtStage(stage)) { spawnOnslaughtStage(); return; }
   state = 'playing';
+  const ch = chapterCfg();
   music.setPattern(stage >= 7 ? 'energetic' : 'normal');
   enemies = [];
-  const rows = Math.min(5, 3 + Math.floor((stage - 1) / 2));
+  const shape = FORMATIONS[ch.form] || FORMATIONS.classic;
+  const rows = stageRows();
   for (let r = 0; r < rows; r++) {
+    const line = shape[Math.min(r, shape.length - 1)];
     let type = 'bee';
     if (r === 0) type = 'boss';
     else if (r <= 2) type = 'flagger';
-    const cols = (type === 'boss') ? 4 : 8;
-    const colOffset = (FORMATION_COLS - cols) / 2;
-    for (let c = 0; c < cols; c++) {
-      const targetCol = colOffset + c;
-      const side = c < cols / 2 ? 'left' : 'right';
-      const entryDelay = r * 400 + c * 90;
-      enemies.push(makeEnemy(type, r, targetCol, side, entryDelay));
+    let seq = 0;
+    for (let c = 0; c < FORMATION_COLS; c++) {
+      if (line.charAt(c) !== 'x') continue;
+      const side = (c < FORMATION_COLS / 2) ? 'left' : 'right';
+      enemies.push(makeEnemy(type, r, c, side, r * 400 + seq * 90));
+      seq++;
     }
   }
+  assignVariants();
   attackTimer = 3.5 * diffCfg().attackMult;
-  showBanner(`STAGE ${stage}`, 'READY', '#88ddff');
+  showBanner('STAGE ' + stage, ch.zh + '　' + ch.name, ch.ui);
+}
+
+// 變體位置固定不隨機撒 —— 玩家要能學會「第一排帶盾、角落是狙擊手」
+function assignVariants() {
+  const un = chapterCfg().variants;
+  if (!un.length) return;
+  const rows = {};
+  for (const e of enemies) { (rows[e.row] = rows[e.row] || []).push(e); }
+  const keys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; });
+  const lastRow = rows[keys[keys.length - 1]] || [];
+  if (un.indexOf('shield') >= 0) for (const e of (rows[0] || [])) e.armor = 1;
+  if (un.indexOf('sniper') >= 0 && lastRow.length >= 2) {
+    for (const e of [lastRow[0], lastRow[lastRow.length - 1]]) {
+      e.sniper = true; e.fireCooldown = (1.5 + Math.random()) * diffCfg().fireMult;
+    }
+  }
+  if (un.indexOf('kami') >= 0) {
+    const bees = enemies.filter(function (e) { return e.type === 'bee' && !e.sniper; });
+    const n = Math.min(bees.length, 2 + chapterLoop());
+    for (let i = 0; i < n; i++) bees[Math.floor(i * bees.length / n)].kami = true;
+  }
+  if (un.indexOf('split') >= 0) {
+    const fl = enemies.filter(function (e) { return e.type === 'flagger'; });
+    const n = Math.min(fl.length, 2 + chapterLoop());
+    for (let i = 0; i < n; i++) fl[Math.floor(i * fl.length / n)].split = true;
+  }
 }
 
 function spawnChallengeStage() {
@@ -525,15 +656,98 @@ function spawnChallengeWave() {
   challengeTotal += 8;
 }
 
+// ===== 殲滅戰（每章第 4 關，第 2 章起）=====
+// 沒有編隊：敵人從上方與兩側連續湧入直接俯衝，撐過時限就過關。
+// 這關的存在是為了用起中段畫面 —— 一般關的威脅只集中在 y<100 的編隊和俯衝的那 1 秒。
+function spawnOnslaughtStage() {
+  state = 'onslaught'; stateTimer = 0;
+  enemies = []; bullets = []; enemyBullets = []; bossBullets = [];
+  tractorBeam = null; capturedShip = null; boss = null; bossLaser = null;
+  onslaught = {
+    t: 0,
+    dur: 28 + Math.min(6, chapterIdx()) * 3 + chapterLoop() * 4,
+    spawnT: 0.8,
+    kills: 0,
+    cleared: false,
+  };
+  music.setPattern('challenge');
+  showBanner('◆ ONSLAUGHT ◆', '撐過 ' + Math.round(onslaught.dur) + ' 秒', '#ff66cc');
+}
+
+function updateOnslaught(dt) {
+  const o = onslaught;
+  if (!o || o.cleared) return;
+  o.t += dt;
+  if (o.t >= o.dur) {
+    o.cleared = true;
+    addScore(Math.round((3000 + o.kills * 120 + stage * 100) * diffCfg().scoreMult));
+    finishStage();
+    return;
+  }
+  // 死掉的敵人平常靠 spawnStage 整批換掉，但殲滅戰是持續生怪 → 要自己壓掉死屍。
+  // 只有殲滅戰能這樣做：一般關用 enemies.every(!alive) 判過關，清空會變成瞬間過關。
+  if (enemies.length > 60) enemies = enemies.filter(function (e) { return e.alive; });
+  // 每隻俯衝只活 ~1.2 秒，所以「每秒生幾隻」決定不了畫面密度。
+  // 直接控同時在場數：從 4 隻爬到 11 隻，這樣才真的像殲滅戰。
+  const prog = o.t / o.dur;
+  // gap 只是「多久檢查一次要不要補人」，真正的旋鈕是 cap。
+  // 後段俯衝變快、敵人停留時間變短，用生成間隔控密度會讓後面的關反而更空。
+  const gap = 0.35 * diffCfg().attackMult;
+  // 除以 attackMult：簡單模式敵人來得疏，同時在場也該少（easy ÷1.4、hard ÷0.7）
+  const cap = Math.round((3 + prog * 8 + chapterLoop()) / diffCfg().attackMult);
+  o.spawnT -= dt;
+  if (o.spawnT <= 0) {
+    o.spawnT = gap;
+    const aliveNow = enemies.filter(function (e) { return e.alive; }).length;
+    const n = Math.max(0, Math.min(2 + Math.floor(prog * 2), cap - aliveNow));
+    for (let i = 0; i < n; i++) spawnRaider(prog);
+  }
+}
+
+function spawnRaider(prog) {
+  const roll = Math.random();
+  const type = roll < 0.15 ? 'boss' : roll < 0.45 ? 'flagger' : 'bee';
+  const e = makeEnemy(type, 0, Math.floor(Math.random() * FORMATION_COLS),
+                      Math.random() < 0.5 ? 'left' : 'right', 0);
+  const fromSide = Math.random() < 0.35;
+  e.x = fromSide ? (Math.random() < 0.5 ? -20 : W + 20) : 30 + Math.random() * (W - 60);
+  e.y = fromSide ? 40 + Math.random() * 100 : -25;
+  e.targetX = e.x; e.targetY = e.y;
+  e.oneWay = true;
+  if (prog > 0.5 && Math.random() < 0.25) e.kami = true;
+  // 一般關的俯衝速度是為「編隊短促突襲」調的（後段 1.6）。殲滅戰照用的話，
+  // 突擊者 0.4 秒就掃出畫面＝等於沒出現，卻佔著同時在場的額度。
+  // 這裡改成絕對速度 0.55→0.90，不隨關卡飆高。
+  startDive(e, fromSide ? 'flank' : null);
+  e.diveMult = (0.55 + prog * 0.35) / diveSpeed();
+  enemies.push(e);
+}
+
+// ===== 過關結算 =====
+function finishStage() {
+  const acc = stageFired > 0 ? stageHit / stageFired : 0;
+  let bonus = 0;
+  if (!stageDamaged) { bonus += 500 * stage; perfectCount += 1; stats.perfect += 1; }
+  if (stageFired >= 20 && acc >= 0.6) bonus += Math.round(acc * 2000);
+  if (bonus > 0) addScore(Math.round(bonus * diffCfg().scoreMult));
+  stageResult = { acc: acc, hit: stageHit, fired: stageFired,
+                  bonus: bonus, perfect: !stageDamaged, time: stageT };
+  if (stageFired >= 20 && acc > stats.bestAcc) stats.bestAcc = acc;
+  saveStats();
+  state = 'wavecleared'; stateTimer = 0; sfx.cleared();
+}
+
 function spawnBossStage() {
   state = 'boss'; stateTimer = 0;
-  enemies = []; bullets = []; enemyBullets = []; bossBullets = []; tractorBeam = null;
+  enemies = []; bullets = []; enemyBullets = []; bossBullets = [];
+  tractorBeam = null; bossLaser = null; onslaught = null;
   music.setPattern('boss');
-  showBanner('!! WARNING !!', 'BOSS 來襲', '#ff5577');
+  const ch = chapterCfg();
+  showBanner('!! WARNING !!', ch.zh + ' 之主', '#ff5577');
+  const hp = 40 + chapterIdx() * 12 + chapterLoop() * 40;
   boss = {
     x: W / 2, y: -100, w: 100, h: 70,
-    hp: 30 + (stage / 5) * 10,
-    maxHp: 30 + (stage / 5) * 10,
+    hp: hp, maxHp: hp,
     phase: 'entrance',
     phaseTime: 0,
     attackPattern: null,
@@ -541,11 +755,13 @@ function spawnBossStage() {
     hitFlash: 0,
     wobble: 0,
     alive: true,
+    enraged: false,       // 半血後進第二形態
   };
 }
 
 function makeEnemy(typeKey, row, col, side, entryDelay) {
   const t = ENEMY_TYPES[typeKey];
+  const pal = (chapterCfg().pal || {})[typeKey] || [t.color, t.accent];
   return {
     type: typeKey, row, col, side,
     targetX: FORMATION_LEFT + col * CELL_W,
@@ -555,10 +771,14 @@ function makeEnemy(typeKey, row, col, side, entryDelay) {
     entryT: -entryDelay / 1000, entryDur: 2.6,
     attackT: 0, attackSide: 0,
     fireCooldown: (1 + Math.random() * 2) * diffCfg().fireMult,
-    hp: t.hp, color: t.color, accent: t.accent,
+    hp: t.hp, color: pal[0], accent: pal[1],
     scoreFormation: t.scoreFormation, scoreDive: t.scoreDive,
     alive: true, wobble: Math.random() * Math.PI * 2,
     hasCaptured: false,
+    // 變體旗標（依章節解鎖）
+    armor: 0, sniper: false, kami: false, split: false, small: false,
+    // 俯衝
+    divePattern: 'swoop', diveX0: 0, diveY0: 0, aimX: W / 2, oneWay: false, diveMult: 1,
   };
 }
 
@@ -579,9 +799,85 @@ function entryPath(e, t) {
              y: midY + (e.targetY - midY) * k - Math.sin(k * Math.PI) * 40 };
   }
 }
-function attackPath(e, t) {
-  return { x: e.targetX + Math.sin(t * Math.PI * 1.2) * 150 * e.attackSide,
-           y: e.targetY + t * (H + 120) };
+// ===== 俯衝 =====
+// 舊版只有一條路徑 x = targetX + sin(t·1.2π)·150·side，完全不含 player.x
+// → 全遊戲只有 8 欄 × 2 側 = 16 條固定動線，背熟就再也不會被撞到。
+// 現在依章節解鎖 5 種；其中 chase 只在前 3/4 段追玩家（之後鎖定），
+// 所以「引誘牠鎖定、再往反方向閃」是有效技巧，而不是無解追殺。
+function pickDive() {
+  const list = chapterCfg().dives;
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+function startDive(e, pattern) {
+  e.state = 'attacking';
+  e.attackT = 0;
+  e.attackSide = (Math.random() < 0.5) ? -1 : 1;
+  e.divePattern = pattern || pickDive();
+  e.diveX0 = e.x; e.diveY0 = e.y;
+  e.aimX = player.alive ? player.x : W / 2;
+  e.rush = (state === 'playing') && enemies.filter(function (x) { return x.alive; }).length <= 2;
+  e.fireCooldown = (0.3 + Math.random() * 0.4) * diffCfg().fireMult;
+  if (e.x < 0) e.attackSide = 1;
+  else if (e.x > W) e.attackSide = -1;
+}
+
+function stepDive(e, edt) {
+  // 殘敵狂暴：剩 ≤2 隻時俯衝加速（反龜，原版 Galaga 也是這樣）
+  e.attackT += edt * diveSpeed() * (e.rush ? 1.35 : 1) * (e.diveMult || 1);
+  const t = e.attackT;
+  const fall = e.diveY0 + t * (H + 120);
+  const p = e.divePattern;
+  if (p === 'zigzag') {
+    const tri = Math.asin(Math.sin(t * Math.PI * 3.2)) / (Math.PI / 2);
+    e.x = e.diveX0 + tri * 110 * e.attackSide;
+    e.y = fall;
+  } else if (p === 'loop') {
+    const u = Math.max(0, Math.min(1, (t - 0.20) / 0.45));
+    const a = u * Math.PI * 2;
+    e.x = e.diveX0 + (1 - Math.cos(a)) * 70 * e.attackSide;
+    e.y = fall - Math.sin(a) * 55;
+  } else if (p === 'chase') {
+    if (t < 0.75 && player.alive) e.aimX = player.x;
+    const lim = 260 * edt;
+    e.x += Math.max(-lim, Math.min(lim, e.aimX - e.x));
+    e.y = fall;
+  } else if (p === 'flank') {
+    const from = e.attackSide < 0 ? 34 : W - 34;
+    const sweepY = PLAYER_Y - 110;
+    if (t < 0.4) {
+      const u = t / 0.4;
+      e.x = e.diveX0 + (from - e.diveX0) * u;
+      e.y = e.diveY0 + (sweepY - e.diveY0) * u;
+    } else {
+      const u = Math.min(1, (t - 0.4) / 0.6);
+      e.x = from + (W - 2 * from) * u;
+      e.y = sweepY + Math.sin(u * Math.PI) * 26 + Math.max(0, t - 1.0) * H;
+    }
+  } else {
+    e.x = e.diveX0 + Math.sin(t * Math.PI * 1.2) * 150 * e.attackSide;
+    e.y = fall;
+  }
+  // 自爆兵：過畫面中線後改為直撲玩家並加速
+  if (e.kami && e.y > 300 && player.alive) {
+    const lim = 320 * edt;
+    e.x += Math.max(-lim, Math.min(lim, player.x - e.x));
+    e.y += 90 * edt;
+  }
+}
+
+// 輸入層：桌機是鍵盤/滑鼠，手機版是拖曳追蹤。
+// 抽成獨立函式是為了讓 update() 在兩檔逐字相同 —— smoke_test 的同步閘門才管得住它。
+function movePlayer(step) {
+  if (touchTargetX !== null) {
+    // 雙機時對齊「雙機中心」（雙機畫面寬度是 player.x±14）
+    const dx = touchTargetX - player.x;
+    const maxStep = PLAYER_SPEED * 2.5 * step;
+    player.x += Math.max(-maxStep, Math.min(maxStep, dx));
+  } else {
+    if (keys.left) player.x -= PLAYER_SPEED * step;
+    if (keys.right) player.x += PLAYER_SPEED * step;
+  }
 }
 
 // ===== 更新 =====
@@ -601,6 +897,7 @@ function update(rawDt) {
   const step = rawDt * 60;   // 幀率無關化：per-frame 速度以 60fps 為基準
 
   stateTimer += dt;
+  if (state === 'playing' || state === 'boss' || state === 'onslaught') stageT += dt;
 
   if (state === 'tally') {
     if (stateTimer > 3.2) { stage += 1; spawnStage(); }
@@ -633,16 +930,7 @@ function update(rawDt) {
 
   // 玩家：手指拖曳直接設目標 X，並用 PLAYER_SPEED*2.5 上限平滑追蹤
   if (player.alive) {
-    if (touchTargetX !== null) {
-      // 雙機時對齊「雙機中心」（雙機畫面寬度是 player.x±14）
-      const target = touchTargetX;
-      const dx = target - player.x;
-      const maxStep = PLAYER_SPEED * 2.5 * step;
-      player.x += Math.max(-maxStep, Math.min(maxStep, dx));
-    } else {
-      if (keys.left) player.x -= PLAYER_SPEED * step;
-      if (keys.right) player.x += PLAYER_SPEED * step;
-    }
+    movePlayer(step);
     const minX = player.dual ? player.w / 2 + 14 : player.w / 2;
     const maxX = player.dual ? W - player.w / 2 - 14 : W - player.w / 2;
     player.x = Math.max(minX, Math.min(maxX, player.x));
@@ -655,13 +943,14 @@ function update(rawDt) {
       const limit = player.dual ? (rapid ? 10 : 6) : (rapid ? 8 : 4);
       if (bullets.length < limit) {
         const positions = player.dual ? [player.x - 14, player.x + 14] : [player.x];
+        const vol = newVolley();
         for (const px of positions) {
           if (spread) {
-            bullets.push({ x: px,      y: player.y - 14, dx:  0,   dy: -BULLET_SPEED });
-            bullets.push({ x: px - 4,  y: player.y - 12, dx: -2.5, dy: -BULLET_SPEED + 0.5 });
-            bullets.push({ x: px + 4,  y: player.y - 12, dx:  2.5, dy: -BULLET_SPEED + 0.5 });
+            bullets.push({ x: px,      y: player.y - 14, dx:  0,   dy: -BULLET_SPEED, vol });
+            bullets.push({ x: px - 4,  y: player.y - 12, dx: -2.5, dy: -BULLET_SPEED + 0.5, vol });
+            bullets.push({ x: px + 4,  y: player.y - 12, dx:  2.5, dy: -BULLET_SPEED + 0.5, vol });
           } else {
-            bullets.push({ x: px, y: player.y - 14, dx: 0, dy: -BULLET_SPEED });
+            bullets.push({ x: px, y: player.y - 14, dx: 0, dy: -BULLET_SPEED, vol });
           }
         }
         fireCooldown = rapid ? FIRE_COOLDOWN_RAPID
@@ -683,7 +972,7 @@ function update(rawDt) {
   bullets = bullets.filter(b => b.y > -20 && b.x > -20 && b.x < W + 20);
 
   for (const b of enemyBullets) { b.x += b.dx * slowMult * step; b.y += b.dy * slowMult * step; }
-  enemyBullets = enemyBullets.filter(b => b.y < H + 20 && b.x > -20 && b.x < W + 20);
+  enemyBullets = enemyBullets.filter(b => b.y < H + 20 && b.y > -40 && b.x > -20 && b.x < W + 20);
   for (const b of bossBullets) { b.x += b.dx * slowMult * step; b.y += b.dy * slowMult * step; }
   bossBullets = bossBullets.filter(b => b.y < H + 20 && b.y > -40 && b.x > -20 && b.x < W + 20);
 
@@ -720,17 +1009,27 @@ function update(rawDt) {
       const sway = Math.sin(stateTimer * 1.5) * 14;
       e.x = e.targetX + sway;
       e.y = e.targetY + Math.sin(stateTimer * 1.2 + e.col * 0.4) * 3;
+      // 狙擊兵不俯衝，留在編隊裡放冷槍 —— 逼玩家不能只盯著俯衝的那幾隻
+      if (e.sniper && player.alive && (state === 'playing' || state === 'onslaught')) {
+        e.fireCooldown -= edt;
+        if (e.fireCooldown <= 0) {
+          enemyFire(e);
+          e.fireCooldown = (2.2 + Math.random() * 1.2) * diffCfg().fireMult;
+        }
+      }
     } else if (e.state === 'attacking') {
-      e.attackT += edt * (0.45 + stage * 0.05);
-      const p = attackPath(e, e.attackT);
-      e.x = p.x; e.y = p.y;
+      stepDive(e, edt);
       e.fireCooldown -= edt;
       if (e.fireCooldown <= 0 && e.y < H - 80 && e.attackT > 0.15) {
         enemyFire(e); e.fireCooldown = (0.8 + Math.random()) * diffCfg().fireMult;
       }
       if (e.attackT >= 1.3) {
-        e.state = 'returning'; e.entryT = 0; e.entryDur = 1.4;
-        e.side = (Math.random() < 0.5) ? 'left' : 'right';
+        if (e.oneWay) {
+          e.alive = false;                       // 殲滅戰的敵人不回編隊，飛出去就消失
+        } else {
+          e.state = 'returning'; e.entryT = 0; e.entryDur = 1.4;
+          e.side = (Math.random() < 0.5) ? 'left' : 'right';
+        }
         allInFormation = false;
       } else allInFormation = false;
     } else if (e.state === 'returning') {
@@ -748,7 +1047,7 @@ function update(rawDt) {
   if (state === 'playing' && allInFormation && !tractorBeam) {
     attackTimer -= dt;
     if (attackTimer <= 0) {
-      const candidates = enemies.filter(e => e.alive && e.state === 'formation');
+      const candidates = enemies.filter(e => e.alive && e.state === 'formation' && !e.sniper);
       const bossCands = candidates.filter(e => e.type === 'boss' && !e.hasCaptured);
       const tryTractor = stage >= 2 && bossCands.length && Math.random() < 0.25 && !player.dual;
       if (tryTractor) {
@@ -756,21 +1055,19 @@ function update(rawDt) {
         b.state = 'tractor_beam';
         tractorBeam = { boss: b, time: 0, beamLen: 0, captured: false };
       } else if (candidates.length) {
-        const num = Math.min(candidates.length, 1 + Math.floor(Math.random() * 2) + Math.floor(stage / 3));
+        // 不放回抽樣：舊版同一隻可能被抽中兩次，實際俯衝數低於帳面
+        const pool = candidates.slice();
+        const num = Math.min(pool.length, Math.max(1, maxDivers() - Math.floor(Math.random() * 2)));
         for (let i = 0; i < num; i++) {
-          const pick = candidates[Math.floor(Math.random() * candidates.length)];
-          if (pick.state === 'formation') {
-            pick.state = 'attacking';
-            pick.attackT = 0;
-            pick.attackSide = (Math.random() < 0.5) ? -1 : 1;
-            pick.fireCooldown = (0.3 + Math.random() * 0.4) * diffCfg().fireMult;
-          }
+          startDive(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
         }
       }
-      attackTimer = Math.max(0.6, 2.2 - stage * 0.15) * diffCfg().attackMult;
+      const rush = enemies.filter(function (e) { return e.alive; }).length <= 2;
+      attackTimer = rush ? 0.45 * diffCfg().attackMult : attackInterval();
     }
   }
 
+  if (state === 'onslaught') updateOnslaught(dt);
   if (boss && boss.alive) updateBoss(edt, dt);
 
   for (const b of bullets) {
@@ -784,17 +1081,15 @@ function update(rawDt) {
         if (b.charged) {
           if (b.hitSet && b.hitSet.has(e)) continue;
           if (b.hitSet) b.hitSet.add(e);
-          e.hp -= (b.damage || 2);
+          countHit(b);
           spawnExplosion(e.x, e.y, e.accent, 8);
-          if (e.hp <= 0) onEnemyKilled(e);
-          else sfx.enemyHit();
+          damageEnemy(e, b.damage || 2, true);
           b.penetrate -= 1;
           if (b.penetrate <= 0) b.y = -200;
         } else {
           b.y = -100;
-          e.hp -= 1;
-          if (e.hp <= 0) onEnemyKilled(e);
-          else { sfx.enemyHit(); spawnExplosion(e.x, e.y, e.accent, 6); }
+          countHit(b);
+          damageEnemy(e, 1, false);
           break;
         }
       }
@@ -803,6 +1098,7 @@ function update(rawDt) {
     if (boss && boss.alive && boss.phase !== 'entrance' && boss.phase !== 'dying') {
       if (Math.abs(b.x - boss.x) < boss.w / 2 && Math.abs(b.y - boss.y) < boss.h / 2) {
         const dmg = b.charged ? (b.damage || 2) : 1;
+        countHit(b);
         boss.hp -= dmg;
         boss.hitFlash = 0.15;
         sfx.bossHit();
@@ -818,7 +1114,11 @@ function update(rawDt) {
 
   if (player.alive && respawnInvuln <= 0 && state !== 'challenge') {
     for (const b of enemyBullets) { if (hitPlayer(b.x, b.y, 4)) { b.y = H + 100; playerHit(); break; } }
-    for (const b of bossBullets)  { if (hitPlayer(b.x, b.y, 5)) { b.y = H + 100; playerHit(); break; } }
+    for (const b of bossBullets)  { if (hitPlayer(b.x, b.y, b.mine ? 9 : 5)) { b.y = H + 100; playerHit(); break; } }
+    if (bossLaser && bossLaser.fire > 0 && player.alive &&
+        Math.abs(player.x - bossLaser.x) < 18 + (player.dual ? 14 : 0)) {
+      playerHit();
+    }
     for (const e of enemies) {
       if (!e.alive || e.state === 'challenge') continue;
       if (tractorBeam && tractorBeam.boss === e && !tractorBeam.captured) continue;
@@ -837,8 +1137,8 @@ function update(rawDt) {
   particles = particles.filter(p => p.life > 0);
 
   if (state === 'playing' && enemies.every(e => !e.alive)) {
-    state = 'wavecleared'; stateTimer = 0; sfx.cleared();
-  } else if (state === 'wavecleared' && stateTimer > 2.0) {
+    finishStage();
+  } else if (state === 'wavecleared' && stateTimer > 2.8) {
     stage += 1; spawnStage();
   } else if (state === 'challenge') {
     if (enemies.every(e => !e.alive)) {
@@ -851,37 +1151,58 @@ function update(rawDt) {
       }
     }
   } else if (state === 'boss' && boss && !boss.alive && boss.phase === 'dead') {
-    state = 'wavecleared'; stateTimer = 0;
     boss = null;
+    finishStage();
   }
 
-  if (score > hiScore) { hiScore = score; localStorage.setItem('bee_hi', String(hiScore)); }
+  if (score > hiScore) { hiScore = score; localStorage.setItem(hiKey(), String(hiScore)); }
 }
 
 // ===== Boss 邏輯 =====
+// Boss 移動：暴走後改成左右衝刺、上下起伏，不再是慢慢晃
+function bossMove() {
+  if (boss.enraged) {
+    boss.x = W / 2 + Math.sin(boss.wobble * 1.6) * 130;
+    boss.y = 170 + Math.abs(Math.sin(boss.wobble * 1.1)) * 55;
+  } else {
+    boss.x = W / 2 + Math.sin(boss.wobble * 0.6) * 80;
+    boss.y = 180 + Math.sin(boss.wobble * 0.8) * 20;
+  }
+}
+
 function updateBoss(edt, dt) {
-  boss.wobble += edt * 2;
+  boss.wobble += edt * (boss.enraged ? 2.6 : 2);
   boss.phaseTime += edt;
   if (boss.hitFlash > 0) boss.hitFlash -= dt;
+
+  // 半血暴走：換招池（解鎖雷射／地雷）、間隔縮短、移動變快
+  if (!boss.enraged && boss.hp <= boss.maxHp * 0.5 &&
+      boss.phase !== 'entrance' && boss.phase !== 'dying' && boss.phase !== 'dead') {
+    boss.enraged = true;
+    boss.phase = 'idle'; boss.phaseTime = 0; boss.attackTime = 0;
+    bossLaser = null;
+    shake = 14; sfx.bossDie();
+    showBanner('BOSS 暴走', '第二形態', '#ff2244');
+  }
 
   if (boss.phase === 'entrance') {
     boss.y = -100 + Math.min(1, boss.phaseTime / 2) * (180 + 100);
     if (boss.phaseTime >= 2) { boss.phase = 'idle'; boss.phaseTime = 0; }
   } else if (boss.phase === 'idle') {
-    boss.x = W / 2 + Math.sin(boss.wobble * 0.6) * 80;
-    boss.y = 180 + Math.sin(boss.wobble * 0.8) * 20;
-    if (boss.phaseTime > 1.5) {
-      // 選下一招（stage 10+ 解鎖環形彈幕與瞄準連發）
+    bossMove();
+    if (boss.phaseTime > (boss.enraged ? 0.8 : 1.5)) {
+      // 招式池：stage 10+ 解鎖環形／瞄準；暴走後再解鎖雷射／地雷
       const pool = ['fan', 'sweep', 'spawn'];
       if (stage >= 10) pool.push('ring', 'aimed');
+      if (boss.enraged) pool.push('laser', 'mine', 'laser');
       boss.attackPattern = pool[Math.floor(Math.random() * pool.length)];
       boss.phase = 'attack';
       boss.phaseTime = 0;
       boss.attackTime = 0;
     }
   } else if (boss.phase === 'attack') {
-    boss.x = W / 2 + Math.sin(boss.wobble * 0.6) * 80;
-    boss.y = 180 + Math.sin(boss.wobble * 0.8) * 20;
+    // 放雷射時定住不動，預警線才不會騙人
+    if (boss.attackPattern !== 'laser') bossMove();
     boss.attackTime += edt;
     if (boss.attackPattern === 'fan') {
       if (Math.floor(boss.attackTime / 0.4) > Math.floor((boss.attackTime - edt) / 0.4)) {
@@ -906,11 +1227,10 @@ function updateBoss(edt, dt) {
     } else if (boss.attackPattern === 'spawn') {
       if (boss.attackTime < 0.1 || (boss.attackTime > 0.6 && boss.attackTime < 0.7) || (boss.attackTime > 1.2 && boss.attackTime < 1.3)) {
         const e = makeEnemy('bee', 0, Math.floor(Math.random() * FORMATION_COLS), Math.random() < 0.5 ? 'left' : 'right', 0);
-        e.state = 'attacking';
         e.targetX = boss.x; e.targetY = boss.y + 30;
         e.x = boss.x; e.y = boss.y + 30;
-        e.attackSide = Math.random() < 0.5 ? -1 : 1;
-        e.attackT = 0;
+        e.oneWay = true;
+        startDive(e, null);
         enemies.push(e);
       }
       if (boss.attackTime > 2.0) { boss.phase = 'idle'; boss.phaseTime = 0; }
@@ -926,6 +1246,28 @@ function updateBoss(edt, dt) {
         sfx.enemyFire();
       }
       if (boss.attackTime > 1.9) { boss.phase = 'idle'; boss.phaseTime = 0; }
+    } else if (boss.attackPattern === 'laser') {
+      // 垂直光柱：預警 0.9 秒 → 發射 1.1 秒，柱心碰到即死
+      if (!bossLaser) bossLaser = { x: boss.x, warn: 0.9, fire: 0 };
+      if (bossLaser.warn > 0) {
+        bossLaser.warn -= edt;
+        if (bossLaser.warn <= 0) { bossLaser.fire = 1.1; shake = 8; sfx.bomb(); }
+      } else if (bossLaser.fire > 0) {
+        bossLaser.fire -= edt;
+      }
+      if (boss.attackTime > 2.4) { boss.phase = 'idle'; boss.phaseTime = 0; bossLaser = null; }
+    } else if (boss.attackPattern === 'mine') {
+      // 地雷：走很慢的 bossBullets，逼玩家不能一直待在同一條路上
+      if (Math.floor(boss.attackTime / 0.45) > Math.floor((boss.attackTime - edt) / 0.45)) {
+        const spd = enemyBulletSpeed() * 0.35;
+        for (let i = 0; i < 3; i++) {
+          const a = Math.PI / 2 + (i - 1) * 0.5;
+          bossBullets.push({ x: boss.x, y: boss.y + 20, mine: true,
+                             dx: Math.cos(a) * spd, dy: Math.sin(a) * spd });
+        }
+        sfx.enemyFire();
+      }
+      if (boss.attackTime > 2.2) { boss.phase = 'idle'; boss.phaseTime = 0; }
     } else if (boss.attackPattern === 'aimed') {
       // 對準玩家的三連發 ×4 輪
       if (Math.floor(boss.attackTime / 0.5) > Math.floor((boss.attackTime - edt) / 0.5)) {
@@ -947,7 +1289,9 @@ function updateBoss(edt, dt) {
     if (boss.phaseTime > 2.5) {
       boss.phase = 'dead';
       boss.alive = false;
+      bossLaser = null;
       killCount += 1;
+      stats.bossKills += 1; saveStats();
       addScore(Math.round((8000 + stage * 200) * diffCfg().scoreMult));
       // 保底掉 4 種道具 + 1 個大獎（炸彈或 1UP）
       dropPowerup(boss.x - 45, boss.y, 'spread');
@@ -966,6 +1310,7 @@ function updateBoss(edt, dt) {
 
 function onBossKilled() {
   boss.phase = 'dying'; boss.phaseTime = 0;
+  bossLaser = null;
   shake = 14;
   sfx.bossDie();
   spawnExplosion(boss.x, boss.y, '#ffaa44', 40);
@@ -998,6 +1343,32 @@ function onEnemyKilled(e) {
     dropPowerup(e.x, e.y, randomDrop());
   }
 
+  if (onslaught && !onslaught.cleared) onslaught.kills += 1;
+
+  // 分裂兵：擊落後裂成兩隻小的，立刻繼續俯衝（小的不再分裂）
+  if (e.split && !e.small) {
+    for (const s of [-1, 1]) {
+      const c = makeEnemy('bee', e.row, e.col, s < 0 ? 'left' : 'right', 0);
+      c.small = true; c.w = 20; c.h = 16; c.hp = 1;
+      c.scoreFormation = 30; c.scoreDive = 60;
+      c.x = e.x + s * 14; c.y = e.y;
+      c.targetX = e.targetX; c.targetY = e.targetY;
+      c.oneWay = e.oneWay;
+      startDive(c, 'zigzag');
+      c.attackSide = s;
+      enemies.push(c);
+    }
+  }
+  // 自爆兵：死亡時炸出一圈散彈（往上飛的那幾發靠 enemyBullets 的上邊界回收）
+  if (e.kami) {
+    const spd = enemyBulletSpeed() * 0.8;
+    for (let i = 0; i < 6; i++) {
+      const a = Math.PI * 2 * i / 6 + Math.random() * 0.3;
+      enemyBullets.push({ x: e.x, y: e.y, dx: Math.cos(a) * spd, dy: Math.sin(a) * spd });
+    }
+    sfx.bomb();
+  }
+
   if (e === capturedShip && !player.dual) {
     rescueAnim = { x: e.x, y: e.y, t: 0 };
     capturedShip = null;
@@ -1007,6 +1378,28 @@ function onEnemyKilled(e) {
     if (tractorBeam.captured && player.alive) { player.y = PLAYER_Y; respawnInvuln = Math.max(respawnInvuln, 1.0); }
     tractorBeam = null;
   }
+}
+
+// 命中率用「齊射」計：扣一次板機算 1 發，該次任一顆子彈打中就算 1 中。
+// 不逐顆算是因為散射(P)一次噴 3 顆，逐顆算會讓吃了道具反而命中率難看。
+function newVolley() { shotsFired += 1; stageFired += 1; return { hit: false }; }
+function countHit(b) {
+  if (b && b.vol && !b.vol.hit) { b.vol.hit = true; shotsHit += 1; stageHit += 1; }
+}
+
+// 護盾兵：一般子彈第一發只打掉盾，蓄力彈直接穿透。回傳「是否擊殺」
+function damageEnemy(e, dmg, charged) {
+  if (e.armor > 0 && !charged) {
+    e.armor -= 1;
+    sfx.enemyHit();
+    spawnExplosion(e.x, e.y - 8, '#cfe8ff', 8);
+    return false;
+  }
+  e.hp -= dmg;
+  if (e.hp <= 0) { onEnemyKilled(e); return true; }
+  sfx.enemyHit();
+  spawnExplosion(e.x, e.y, e.accent, 6);
+  return false;
 }
 
 function randomDrop() {
@@ -1026,8 +1419,10 @@ function fireChargedShot(level) {
   const dmg  = 2 + Math.floor(level * 4);
   const pen  = 2 + Math.floor(level * 5);
   const xs = player.dual ? [player.x - 14, player.x + 14] : [player.x];
+  const vol = newVolley();
   for (const px of xs) {
     bullets.push({
+      vol,
       x: px, y: player.y - 14,
       dx: 0, dy: -BULLET_SPEED * 1.2,
       charged: true,
@@ -1123,6 +1518,7 @@ function enemyFire(e) {
 
 function playerHit() {
   combo = 0; comboTimer = 0;
+  stageDamaged = true;
   if (hasShield) {
     hasShield = false; respawnInvuln = 1.0;
     spawnExplosion(player.x, player.y, '#66ddff', 18);
@@ -1160,7 +1556,8 @@ function render() {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   ctx.save();
   if (shake > 0.5) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-  for (const s of stars) { ctx.fillStyle = s.s > 1 ? '#fff' : '#888'; ctx.fillRect(s.x | 0, s.y | 0, s.s, s.s); }
+  const starDim = (state === 'start') ? '#888' : chapterCfg().star;
+  for (const s of stars) { ctx.fillStyle = s.s > 1 ? '#fff' : starDim; ctx.fillRect(s.x | 0, s.y | 0, s.s, s.s); }
 
   if (powerupTimers.slow > 0) {
     ctx.fillStyle = 'rgba(80, 80, 120, 0.18)';
@@ -1179,6 +1576,7 @@ function render() {
   if (tractorBeam) drawTractorBeam();
 
   if (boss && boss.alive) drawBoss();
+  if (bossLaser) drawBossLaser();
 
   if (player.alive) {
     const blink = respawnInvuln > 0 && (Math.floor(respawnInvuln * 12) % 2 === 0);
@@ -1234,8 +1632,19 @@ function render() {
 
   ctx.fillStyle = '#ff66aa';
   for (const b of enemyBullets) ctx.fillRect(b.x - 2, b.y - 2, 4, 4);
-  ctx.fillStyle = '#ff8855';
-  for (const b of bossBullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, Math.PI * 2); ctx.fill(); }
+  for (const b of bossBullets) {
+    if (b.mine) {
+      ctx.fillStyle = '#ffcc33';
+      ctx.beginPath(); ctx.arc(b.x, b.y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#ff5522'; ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.5 + Math.sin(performance.now() / 100) * 0.4;
+      ctx.beginPath(); ctx.arc(b.x, b.y, 11, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = '#ff8855';
+      ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 
   for (const p of particles) {
     ctx.fillStyle = p.color;
@@ -1255,12 +1664,21 @@ function render() {
 
   drawHud();
 
-  if (state === 'wavecleared') drawCenterText(`STAGE ${stage} CLEAR`, '#ffff66');
+  if (state === 'wavecleared') drawStageResult();
   else if (state === 'challenge') {
     ctx.fillStyle = '#ffaa44'; ctx.font = 'bold 16px "Courier New"'; ctx.textAlign = 'center';
     ctx.fillText(`★ CHALLENGE STAGE ★`, W / 2, 90);
     ctx.fillStyle = '#fff'; ctx.font = '12px "Courier New"';
     ctx.fillText(`HITS  ${challengeHits} / ${challengeTotal}`, W / 2, 110);
+  } else if (state === 'onslaught' && onslaught) {
+    const o = onslaught;
+    ctx.fillStyle = '#ff66cc'; ctx.font = 'bold 16px "Courier New"'; ctx.textAlign = 'center';
+    ctx.fillText('◆ ONSLAUGHT ◆', W / 2, 90);
+    const bw = 220, bx = (W - bw) / 2;
+    ctx.fillStyle = '#333'; ctx.fillRect(bx, 100, bw, 6);
+    ctx.fillStyle = '#ff66cc'; ctx.fillRect(bx, 100, bw * Math.min(1, o.t / o.dur), 6);
+    ctx.fillStyle = '#fff'; ctx.font = '12px "Courier New"';
+    ctx.fillText('剩 ' + Math.max(0, o.dur - o.t).toFixed(1) + ' 秒　擊落 ' + o.kills, W / 2, 122);
   } else if (state === 'tally') {
     const perfect = challengeHits === challengeTotal;
     ctx.fillStyle = perfect ? '#ffff66' : '#aaffaa';
@@ -1312,25 +1730,30 @@ function drawPauseOverlay() {
 
 function drawGameOver() {
   ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-  ctx.fillRect(0, H / 2 - 120, W, 250);
+  ctx.fillRect(0, H / 2 - 130, W, 278);
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ff5577'; ctx.font = 'bold 30px "Courier New"';
-  ctx.fillText('GAME OVER', W / 2, H / 2 - 70);
+  ctx.fillText('GAME OVER', W / 2, H / 2 - 86);
   ctx.fillStyle = '#fff'; ctx.font = 'bold 18px "Courier New"';
-  ctx.fillText(`SCORE  ${score}`, W / 2, H / 2 - 32);
+  ctx.fillText('SCORE  ' + score, W / 2, H / 2 - 50);
   ctx.fillStyle = '#aaa'; ctx.font = '13px "Courier New"';
-  ctx.fillText(`到達 STAGE ${stage}　擊落 ${killCount} 隻`, W / 2, H / 2 - 6);
+  ctx.fillText('到達 STAGE ' + stage + '　擊落 ' + killCount + ' 隻', W / 2, H / 2 - 26);
+  const ch = chapterCfg();
+  ctx.fillStyle = ch.ui; ctx.font = '12px "Courier New"';
+  ctx.fillText('CH.' + (chapterIdx() + 1) + ' ' + ch.zh + ' ' + ch.name, W / 2, H / 2 - 6);
+  ctx.fillStyle = '#88ddff'; ctx.font = 'bold 13px "Courier New"';
+  ctx.fillText('命中率 ' + Math.round(accuracy() * 100) + '%　無傷過關 ' + perfectCount + ' 關', W / 2, H / 2 + 16);
   if (score > sessionStartHi) {
     ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 150) * 0.4;
     ctx.fillStyle = '#ffe23a'; ctx.font = 'bold 18px "Courier New"';
-    ctx.fillText('★ NEW RECORD! ★', W / 2, H / 2 + 26);
+    ctx.fillText('★ NEW RECORD! ★', W / 2, H / 2 + 44);
     ctx.globalAlpha = 1;
   }
   const d = diffCfg();
   ctx.fillStyle = d.color; ctx.font = 'bold 13px "Courier New"';
-  ctx.fillText(`難度 ${d.zh}`, W / 2, H / 2 + 58);
+  ctx.fillText('難度 ' + d.zh, W / 2, H / 2 + 74);
   ctx.fillStyle = '#aaa'; ctx.font = '14px "Courier New"';
-  ctx.fillText('點畫面回標題', W / 2, H / 2 + 88);
+  ctx.fillText('點畫面回標題', W / 2, H / 2 + 104);
 }
 
 function drawShip(x, y) {
@@ -1370,6 +1793,13 @@ function drawEnemy(e) {
   ctx.save();
   ctx.translate(e.x, e.y);
   if (e.state === 'attacking') ctx.rotate(e.attackSide * Math.sin(e.attackT * Math.PI) * 0.3);
+  if (e.small) ctx.scale(0.72, 0.72);
+  if (e.kami) {                                    // 自爆兵：紅色脈動外圈
+    ctx.globalAlpha = 0.45 + Math.sin(performance.now() / 90) * 0.3;
+    ctx.strokeStyle = '#ff4422'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
   ctx.fillStyle = e.color;
   if (e.type === 'boss') {
     ctx.fillRect(-12, -8, 24, 14);
@@ -1398,6 +1828,17 @@ function drawEnemy(e) {
     ctx.globalAlpha = 0.7;
     ctx.fillRect(-12, -2, 4 * flip, 6); ctx.fillRect(8, -2, 4 * flip, 6);
     ctx.globalAlpha = 1;
+  }
+  if (e.armor > 0) {                               // 護盾兵：頭頂一道弧（正面擋一般子彈）
+    ctx.strokeStyle = '#cfe8ff'; ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath(); ctx.arc(0, 2, 15, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  if (e.sniper) {                                  // 狙擊兵：頭上準心
+    ctx.fillStyle = '#ff5566';
+    ctx.fillRect(-1, -17, 2, 6);
+    ctx.fillRect(-4, -13, 8, 1);
   }
   if (e.hasCaptured) drawCapturedShipIcon(0, 18);
   ctx.restore();
@@ -1435,8 +1876,55 @@ function drawBoss() {
   ctx.restore();
 }
 
+function drawBossLaser() {
+  const L = bossLaser;
+  if (!L) return;
+  const y0 = boss ? boss.y + 20 : 200;
+  if (L.warn > 0) {
+    ctx.globalAlpha = 0.35 + Math.sin(performance.now() / 60) * 0.25;
+    ctx.strokeStyle = '#ff4466'; ctx.lineWidth = 2;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath(); ctx.moveTo(L.x, y0); ctx.lineTo(L.x, H); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+  } else if (L.fire > 0) {
+    const w = 34 * Math.min(1, L.fire / 0.25);
+    const grd = ctx.createLinearGradient(L.x - w / 2, 0, L.x + w / 2, 0);
+    grd.addColorStop(0, 'rgba(255, 60, 110, 0)');
+    grd.addColorStop(0.5, '#ffffff');
+    grd.addColorStop(1, 'rgba(255, 60, 110, 0)');
+    ctx.fillStyle = grd;
+    ctx.fillRect(L.x - w / 2, y0, w, H - y0);
+  }
+}
+
+// 過關結算（Galaga 經典的命中率 + 無傷加成）
+function drawStageResult() {
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffff66'; ctx.font = 'bold 28px "Courier New"';
+  ctx.fillText('STAGE ' + stage + ' CLEAR', W / 2, H / 2 - 40);
+  const r = stageResult;
+  if (!r) return;
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px "Courier New"';
+  ctx.fillText('命中率  ' + Math.round(r.acc * 100) + '%   (' + r.hit + '/' + r.fired + ')', W / 2, H / 2 - 6);
+  ctx.fillStyle = '#aad8ff'; ctx.font = '12px "Courier New"';
+  ctx.fillText('用時  ' + r.time.toFixed(1) + ' 秒', W / 2, H / 2 + 14);
+  if (r.perfect) {
+    ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 130) * 0.4;
+    ctx.fillStyle = '#ffaa44'; ctx.font = 'bold 18px "Courier New"';
+    ctx.fillText('★ NO DAMAGE ★', W / 2, H / 2 + 44);
+    ctx.globalAlpha = 1;
+  }
+  if (r.bonus > 0) {
+    ctx.fillStyle = '#66ff99'; ctx.font = 'bold 15px "Courier New"';
+    ctx.fillText('BONUS +' + Math.round(r.bonus * diffCfg().scoreMult), W / 2, H / 2 + 68);
+  }
+}
+
 function drawBossHpBar() {
-  const x = 40, y = 50, w = W - 80, h = 8;
+  // y=50 會壓到右上角的命數圖示（x 340~456）和 combo 計時條（y≈60）。
+  // 移到 76：上面讓開 combo，下面讓開道具計時器（見 drawHud 的 py 起點）。
+  const x = 40, y = 76, w = W - 80, h = 8;
   ctx.fillStyle = '#400'; ctx.fillRect(x, y, w, h);
   const pct = Math.max(0, boss.hp / boss.maxHp);
   const grd = ctx.createLinearGradient(x, y, x + w, y);
@@ -1445,8 +1933,6 @@ function drawBossHpBar() {
   ctx.fillRect(x, y, w * pct, h);
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
   ctx.strokeRect(x, y, w, h);
-  ctx.fillStyle = '#ffaa44'; ctx.font = 'bold 10px "Courier New"'; ctx.textAlign = 'center';
-  ctx.fillText('BOSS', W / 2, y - 2);
 }
 
 function drawTractorBeam() {
@@ -1497,6 +1983,7 @@ function drawHud() {
   let stageLabel = 'STAGE ' + stage, stageColor = '#88ddff';
   if (isBossStage(stage))      { stageLabel = '☠ BOSS  ' + stage; stageColor = '#ff5577'; }
   else if (isChallengeStage(stage)) { stageLabel = '★ STAGE ' + stage; stageColor = '#ffaa44'; }
+  else if (isOnslaughtStage(stage)) { stageLabel = '◆ STAGE ' + stage; stageColor = '#ff66cc'; }
   ctx.fillStyle = stageColor;
   ctx.fillText(stageLabel, 10, 38);
 
@@ -1517,7 +2004,7 @@ function drawHud() {
   for (let i = 0; i < shownLives; i++) drawShipIcon(W - 30 - i * 22, 50);
   if (lives > 6) { ctx.fillStyle = '#fff'; ctx.font = 'bold 11px "Courier New"'; ctx.fillText(`×${lives}`, W - 10, 66); }
 
-  let py = 72;
+  let py = (state === 'boss' && boss && boss.alive) ? 100 : 72;   // Boss 血條在 76~84，讓開
   if (powerupTimers.spread > 0) { drawPowerupTimer('P', '#ff66aa', powerupTimers.spread, POWERUP_TYPES.spread.duration, py); py += 18; }
   if (powerupTimers.slow > 0)   { drawPowerupTimer('T', '#ffff44', powerupTimers.slow,   POWERUP_TYPES.slow.duration,   py); py += 18; }
   if (powerupTimers.rapid > 0)  { drawPowerupTimer('R', '#66ff66', powerupTimers.rapid,  POWERUP_TYPES.rapid.duration,  py); py += 18; }
@@ -1528,9 +2015,20 @@ function drawHud() {
   }
 
   ctx.textAlign = 'left';
+  if (state !== 'start') {
+    const ch = chapterCfg();
+    ctx.fillStyle = ch.ui; ctx.font = 'bold 11px "Courier New"';
+    ctx.fillText('CH.' + (chapterIdx() + 1) + '  ' + ch.zh + ' ' + ch.name, 10, H - 36);
+  }
   ctx.fillStyle = diffCfg().color;
   ctx.font = '11px "Courier New"';
   ctx.fillText(diffCfg().label, 10, H - 22);
+  if (shotsFired > 0 && state !== 'start') {
+    ctx.textAlign = 'right'; ctx.fillStyle = '#8899aa';
+    ctx.font = '11px "Courier New"';
+    ctx.fillText('ACC ' + Math.round(accuracy() * 100) + '%', W - 10, H - 8);
+    ctx.textAlign = 'left';
+  }
   ctx.fillStyle = music.enabled ? '#aad8ff' : '#555';
   ctx.fillText(music.enabled ? `♪ ${music.patternKey.toUpperCase()}` : '♪ OFF', 10, H - 8);
   if (player.dual) {
@@ -1571,6 +2069,9 @@ function drawTitle() {
   ctx.fillText('★ 牽引光束　★ 雙機合體　★ 加分關　★ Boss 關', W / 2, H / 2 - 12);
   ctx.fillStyle = '#66ddff';
   ctx.fillText('★ 道具 P S T R B ♥　★ 每 30000 分送 1UP', W / 2, H / 2 + 6);
+  ctx.fillStyle = '#ff9ce0';
+  ctx.fillText('★ 6 章節　★ 5 種俯衝　★ 殲滅戰　★ Boss 二形態', W / 2, H / 2 + 24);
+  drawBestLine(H / 2 + 150);
 
   // 難度選擇按鈕
   ctx.fillStyle = '#aaa'; ctx.font = 'bold 11px "Courier New"';
@@ -1594,7 +2095,7 @@ function drawTitle() {
   ctx.fillText(d.desc, W / 2, H / 2 + 124);
 
   const t = performance.now() / 1000;
-  const demoY = H / 2 + 165;
+  const demoY = H / 2 + 205;
   const types = ['boss', 'flagger', 'bee'];
   for (let i = 0; i < 3; i++) {
     const e = {
@@ -1605,6 +2106,20 @@ function drawTitle() {
     };
     drawEnemy(e);
   }
+}
+
+// 標題畫面的個人紀錄列（各難度分開存）
+function drawBestLine(y) {
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#4a5a6a'; ctx.font = '9px "Courier New"';
+  ctx.fillText(APP_VERSION, W / 2, y - 13);
+  ctx.font = 'bold 11px "Courier New"';
+  ctx.fillStyle = '#ffd86b';
+  ctx.fillText('最佳 ' + hiScore + '（' + diffCfg().zh + '）', W / 2, y);
+  ctx.fillStyle = '#7fa8c9'; ctx.font = '10px "Courier New"';
+  const acc = stats.bestAcc > 0 ? Math.round(stats.bestAcc * 100) + '%' : '—';
+  ctx.fillText('最遠 STAGE ' + (stats.maxStage || 1) + '　最佳命中 ' + acc +
+               '　Boss ' + stats.bossKills + '　遊玩 ' + stats.plays, W / 2, y + 15);
 }
 
 function drawCenterText(text, color) {
@@ -1643,7 +2158,19 @@ requestAnimationFrame(loop);
 
 // PWA：離線快取（需 https 或 localhost，LAN http 下自動跳過）
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // updateViaCache:'none' 不能省 —— 少了它，sw.js 自己會被瀏覽器快取，
+  // 新版 service worker 永遠裝不上，玩家會一直被舊版服務
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+    .then(reg => {
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) location.reload();
+        });
+      });
+    })
+    .catch(() => {});
 }
 </script>
 </body>
