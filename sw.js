@@ -1,11 +1,14 @@
 'use strict';
 // 離線快取：HTML 走「網路優先」（有網拿最新版），其餘「快取優先」
-// 改版時把 CACHE 版本號 +1，舊快取會自動清掉
-const CACHE = 'bee-v4';   // 與 HTML 裡的 APP_VERSION 同步
+// 改版時把 VER +1（＝build 號；game.js 的 APP_VERSION 與兩檔 HTML 的 game.js?v= 也要一起），
+// 舊快取會自動清掉
+const VER = 5;
+const CACHE = 'bee-v' + VER;
 const ASSETS = [
   './',
   './index.html',
   './mobile.html',
+  './game.js?v=' + VER,     // URL 帶版本：HTTP 快取不可能拿舊 game.js 配新 HTML
   './manifest.json',
   './icon-180.png',
   './icon-192.png',
@@ -14,7 +17,10 @@ const ASSETS = [
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())
+    // cache:'reload' 繞過 HTTP 快取（GitHub Pages 的 max-age=600），裝進去的一定是這一版
+    caches.open(CACHE)
+      .then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
