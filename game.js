@@ -78,7 +78,7 @@ const CHAPTERS = [
     dives: ['swoop', 'zigzag', 'loop', 'chase', 'flank'], variants: ['split', 'shield', 'kami', 'sniper'] },
 ];
 const STATS_KEY = 'bee_stats';
-const APP_VERSION = 'v5';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
+const APP_VERSION = 'v6';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
                              // 「玩家說還是舊版」才有辦法判斷是哪一層卡住
 
 const POWERUP_TYPES = {
@@ -272,10 +272,29 @@ for (let i = 0; i < 80; i++) {
 // ===== 音效 =====
 let audioCtx = null;
 function audio() {
-  if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+  if (!audioCtx) { unmuteIOS(); try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
   // 瀏覽器會把沒有使用者手勢就建立的 AudioContext 掛起；每次要出聲前試著 resume（兩個平台都需要）
-  if (audioCtx && audioCtx.state === 'suspended') { try { audioCtx.resume(); } catch (e) {} }
+  if (audioCtx && audioCtx.state === 'suspended') { unmuteIOS(); try { audioCtx.resume(); } catch (e) {} }
   return audioCtx;
+}
+// iPhone 的網頁聲音預設跟著側邊靜音開關走（開著靜音就完全沒聲音）。把聲音模式設成「播放」才會照樣出聲：
+// iOS 17 起用 navigator.audioSession；沒有這個功能的舊版 iOS，改成循環播一段無聲音檔來切換（要在點擊裡才播得動，
+// 所以 audio() 建立或喚醒時都再試一次）。代價：手機上正在放的音樂會被暫停。
+let unmuteTag = null;
+function unmuteIOS() {
+  try { if (navigator.audioSession) { navigator.audioSession.type = 'playback'; return; } } catch (e) {}
+  if (!unmuteTag) {
+    const ios = /iP(hone|od|ad)/.test(navigator.platform || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (!ios || typeof Audio === 'undefined') return;
+    const n = 4000, v = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    unmuteTag = new Audio(URL.createObjectURL(new Blob([v], { type: 'audio/wav' })));
+    unmuteTag.loop = true;
+    unmuteTag.setAttribute('x-webkit-airplay', 'deny');
+  }
+  if (unmuteTag.paused) unmuteTag.play().catch(() => {});
 }
 function beep(freq, dur, type = 'square', vol = 0.06, slide = 0) {
   const a = audio(); if (!a) return;

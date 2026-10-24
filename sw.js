@@ -2,7 +2,7 @@
 // 離線快取：HTML 走「網路優先」（有網拿最新版），其餘「快取優先」
 // 改版時把 VER +1（＝build 號；game.js 的 APP_VERSION 與兩檔 HTML 的 game.js?v= 也要一起），
 // 舊快取會自動清掉
-const VER = 5;
+const VER = 6;
 const CACHE = 'bee-v' + VER;
 const ASSETS = [
   './',
