@@ -78,7 +78,7 @@ const CHAPTERS = [
     dives: ['swoop', 'zigzag', 'loop', 'chase', 'flank'], variants: ['split', 'shield', 'kami', 'sniper'] },
 ];
 const STATS_KEY = 'bee_stats';
-const APP_VERSION = 'v6';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
+const APP_VERSION = 'v7';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
                              // 「玩家說還是舊版」才有辦法判斷是哪一層卡住
 
 const POWERUP_TYPES = {
@@ -1901,7 +1901,11 @@ function loop(t) {
   afterFrame();
   requestAnimationFrame(loop);
 }
-requestAnimationFrame(loop);
+// 平台層（index.html／mobile.html 的 inline script）寫在 game.js 後面；要等整頁解析完才開迴圈。
+// 一載入就開的話，第一格可能在平台層還沒定義 layoutCanvas 等 hook 時就跑 → 丟錯 → loop 沒排到下一格 → 整個卡住
+// （2026-10-24 線上實測：手機版開 10 次卡 1 次，網路慢時幾乎每次都卡）
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(loop));
+else requestAnimationFrame(loop);
 
 // PWA：離線快取（需 https 或 localhost，LAN http 下自動跳過）
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
