@@ -6,199 +6,85 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#05060f">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
-<title>小蜜蜂 (手機版)</title>
+<title>小蜜蜂</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
-    margin: 0; padding: 0;
-    background: #000; color: #fff;
-    font-family: "Courier New", monospace;
-    width: 100%; height: 100%;
-    overflow: hidden;
-    -webkit-user-select: none; user-select: none;
-    -webkit-touch-callout: none;
-    overscroll-behavior: none;
-    touch-action: none;
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #05060f; color: #fff;
+    font-family: "Avenir Next", "PingFang TC", "Noto Sans TC", system-ui, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    overscroll-behavior: none; touch-action: none;
   }
-  body {
-    display: flex; flex-direction: column;
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  #game-area {
-    flex: 1;
-    display: flex; align-items: center; justify-content: center;
-    min-height: 0;
-    position: relative;
-  }
-  #game {
-    /* CSS 尺寸由 layoutCanvas() 依 #game-area 算出最大的 3:4；像素數由 game.js 的 fitCanvas() 對齊 DPR */
-    background: #000;
-    touch-action: none;
-    display: block;
-  }
+  /* 畫布鋪滿整頁，按鈕浮在畫布下緣的天空上；game.js 的 fitCanvas() 會把遊戲場排在按鈕上面 */
+  #game-area { position: fixed; left: 0; right: 0; bottom: 0; top: env(safe-area-inset-top); }
+  #game { position: absolute; left: 0; top: 0; display: block; background: #05060f; touch-action: none; }
   #controls {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center; justify-content: space-between;
-    padding: 10px 16px 14px;
-    gap: 10px;
-    background: linear-gradient(180deg, #000 0%, #0a0a14 100%);
-    border-top: 1px solid #222;
+    position: absolute; left: 0; right: 0; bottom: 0;
+    display: flex; align-items: center; gap: 10px;
+    padding: 4px 14px calc(12px + env(safe-area-inset-bottom));
+    pointer-events: none;
   }
   .btn {
-    background: #15151f;
-    color: #aad8ff;
-    border: 2px solid #2a3050;
-    border-radius: 14px;
-    font-family: inherit;
-    font-weight: bold;
-    letter-spacing: 1px;
-    user-select: none;
-    -webkit-user-select: none;
-    touch-action: none;
+    pointer-events: auto; touch-action: none;
+    height: 62px; padding: 0; border-radius: 18px;
+    border: 1.5px solid rgba(160, 190, 255, .3); background: rgba(24, 32, 66, .6); color: #cfe0ff;
+    font: 700 18px/1 "Avenir Next", "PingFang TC", system-ui, sans-serif;
     display: flex; align-items: center; justify-content: center;
-    transition: transform 0.05s, background 0.1s;
+    transition: transform .06s, background .1s;
   }
-  .btn:active, .btn.active {
-    background: #2a3050;
-    transform: scale(0.96);
-  }
-  #btn-charge {
-    flex: 1;
-    height: 72px;
-    font-size: 18px;
-    color: #ffe23a;
-    border-color: #4a3a10;
-    background: linear-gradient(180deg, #1f1908 0%, #15110a 100%);
-    position: relative;
-    overflow: hidden;
-  }
-  #btn-charge .label { position: relative; z-index: 2; }
-  #btn-charge .fill {
-    position: absolute; left: 0; bottom: 0; width: 100%; height: 0%;
-    background: linear-gradient(180deg, rgba(255, 226, 58, 0.35), rgba(255, 226, 58, 0.7));
-    transition: height 0.05s linear;
-    z-index: 1;
-  }
-  #btn-charge.ready { border-color: #ffe23a; box-shadow: 0 0 12px rgba(255, 226, 58, 0.6); }
-  #btn-music, #btn-pause {
-    width: 60px; height: 72px;
-    font-size: 20px;
-  }
-  #btn-music.off { color: #555; border-color: #222; }
-  .hint-overlay {
-    position: absolute;
-    left: 0; right: 0; bottom: 8px;
-    text-align: center;
-    color: #666;
-    font-size: 11px;
-    letter-spacing: 1px;
-    pointer-events: none;
+  .btn:active, .btn.active { background: rgba(70, 96, 180, .65); transform: scale(.96); }
+  #btn-music, #btn-pause { flex: 0 0 60px; }
+  #btn-music.off { opacity: .4; }
+  #btn-charge { flex: 1; position: relative; overflow: hidden; color: #ffe86a; border-color: rgba(255, 226, 58, .45); background: rgba(58, 44, 8, .6); }
+  #btn-charge .label { position: relative; z-index: 2; pointer-events: none; }
+  #btn-charge .fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background: linear-gradient(90deg, rgba(255, 190, 40, .35), rgba(255, 236, 110, .8)); z-index: 1; }
+  #btn-charge.ready { border-color: #ffe86a; box-shadow: 0 0 16px rgba(255, 226, 58, .55); }
+  @media (orientation: landscape) {   /* 橫拿：按鈕靠兩邊，放在遊戲場外面 */
+    #controls { padding: 0 18px calc(16px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left)); }
+    #btn-charge { flex: 0 0 128px; margin-left: auto; height: 84px; }
   }
 </style>
 </head>
 <body>
 <div id="game-area">
   <canvas id="game" width="480" height="640"></canvas>
-  <div class="hint-overlay" id="hint">拖曳 = 移動 + 連射</div>
+  <div id="controls">
+    <button class="btn" id="btn-music" type="button" aria-label="音樂">♪</button>
+    <button class="btn" id="btn-pause" type="button" aria-label="暫停">❚❚</button>
+    <button class="btn" id="btn-charge" type="button" aria-label="按住蓄力">
+      <span class="fill" id="charge-fill"></span>
+      <span class="label">按住蓄力</span>
+    </button>
+  </div>
 </div>
-<div id="controls">
-  <button class="btn" id="btn-music" type="button" aria-label="音樂">♪</button>
-  <button class="btn" id="btn-pause" type="button" aria-label="暫停">⏸</button>
-  <button class="btn" id="btn-charge" type="button" aria-label="蓄力">
-    <span class="fill" id="charge-fill"></span>
-    <span class="label">CHARGE</span>
-  </button>
-</div>
-<script src="game.js?v=7"></script>
+<script src="game.js?v=8"></script>
 <script>
 'use strict';
-// ===== 手機平台層 =====（遊戲本體在 game.js，這裡只有觸控輸入、DOM 按鈕與手機專用畫面）
-const PAUSE_HINT = '點畫面或 ⏸ 繼續';
+// ===== 手機平台層 =====（遊戲本體在 game.js，這裡只有觸控按鈕和版面）
+const PAUSE_HINT = '點畫面繼續';
+const gameArea = document.getElementById('game-area'), controls = document.getElementById('controls');
+const btnCharge = document.getElementById('btn-charge'), chargeFill = document.getElementById('charge-fill');
+const btnMusic = document.getElementById('btn-music'), btnPause = document.getElementById('btn-pause');
 
-// 標題畫面難度按鈕（canvas 座標）
-const DIFF_BTN = { y: H / 2 + 62, w: 104, h: 40, gap: 112 };
-function diffButtonRect(i) {
-  return { x: W / 2 + (i - 1) * DIFF_BTN.gap - DIFF_BTN.w / 2, y: DIFF_BTN.y, w: DIFF_BTN.w, h: DIFF_BTN.h };
+// 在電腦上打開這一頁（例如從島上進來）：有滑鼠就收起觸控按鈕，用鍵盤、滑鼠玩；真的摸到螢幕再放出來
+let touchUI = !(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+function showTouch(on) {
+  touchUI = on;
+  controls.style.display = on ? '' : 'none';
+  needFit = true;
 }
-function diffButtonAt(x, y) {
-  for (let i = 0; i < DIFF_KEYS.length; i++) {
-    const r = diffButtonRect(i);
-    if (x >= r.x && x <= r.x + r.w && y >= r.y - 8 && y <= r.y + r.h + 8) return DIFF_KEYS[i];
-  }
-  return null;
-}
+showTouch(touchUI);
+window.addEventListener('touchstart', () => { if (!touchUI) showTouch(true); }, { passive: true });
 
-// 觸控狀態
-let touchActive = false;       // 玩家手指是否在 canvas 上（= 自動射擊）
-let touchTargetX = null;       // 手指對應到遊戲座標的 X（玩家 x 目標）
-
-// ===== 觸控輸入 =====
-function canvasPointFromEvent(ev) {
-  const rect = cv.getBoundingClientRect();
-  // targetTouches = 只看落在 canvas 上的手指（避免按住 CHARGE 的手指干擾移動）
-  const t = (ev.targetTouches && ev.targetTouches[0]) || (ev.changedTouches && ev.changedTouches[0]) || ev;
-  const cx = t.clientX, cy = t.clientY;
-  const x = (cx - rect.left) / rect.width * W;
-  const y = (cy - rect.top) / rect.height * H;
-  return { x, y };
-}
-
-function canvasTouchStart(ev) {
-  ev.preventDefault();
-  audio(); // 解鎖音訊
-  if (paused) { paused = false; return; }
-  if (state === 'gameover') { state = 'start'; stateTimer = 0; return; }   // 回標題（可換難度）
-  if (state === 'start') {
-    const pt = canvasPointFromEvent(ev);
-    const hit = diffButtonAt(pt.x, pt.y);
-    if (hit) {
-      if (difficulty !== hit) { setDifficulty(hit); sfx.pause(); }
-      return;
-    }
-    startGame();
-    return;
-  }
-  const p = canvasPointFromEvent(ev);
-  touchActive = true;
-  touchTargetX = p.x;
-  keys.fire = true;
-}
-function canvasTouchMove(ev) {
-  ev.preventDefault();
-  if (!touchActive) return;
-  const p = canvasPointFromEvent(ev);
-  touchTargetX = p.x;
-}
-function canvasTouchEnd(ev) {
-  ev.preventDefault();
-  // 畫面上還有別根手指：改追蹤它，不停火
-  if (ev.targetTouches && ev.targetTouches.length > 0) {
-    const p = canvasPointFromEvent(ev);
-    touchTargetX = p.x;
-    return;
-  }
-  touchActive = false;
-  touchTargetX = null;
-  keys.fire = false;
-}
-cv.addEventListener('touchstart', canvasTouchStart, { passive: false });
-cv.addEventListener('touchmove', canvasTouchMove, { passive: false });
-cv.addEventListener('touchend', canvasTouchEnd, { passive: false });
-cv.addEventListener('touchcancel', canvasTouchEnd, { passive: false });
-// 桌面瀏覽器測試用（在電腦上開 mobile.html 也能玩）
-cv.addEventListener('mousedown', e => { e.preventDefault(); canvasTouchStart(e); });
-cv.addEventListener('mousemove', e => { if (touchActive) canvasTouchMove(e); });
-cv.addEventListener('mouseup', e => { canvasTouchEnd(e); });
-cv.addEventListener('mouseleave', e => { if (touchActive) canvasTouchEnd(e); });
+bindKeys();
+bindPointer();
+pauseOnBlur();
 
 // 蓄力按鈕
-const btnCharge = document.getElementById('btn-charge');
-const chargeFill = document.getElementById('charge-fill');
 function chargeStart(ev) {
   ev.preventDefault();
   audio();
@@ -207,11 +93,7 @@ function chargeStart(ev) {
 }
 function chargeEnd(ev) {
   ev.preventDefault();
-  const inGame = (state === 'playing' || state === 'boss' || state === 'challenge');
-  if (chargeKey && inGame && !paused && player.alive && chargeHoldTime >= CHARGE_MIN_TIME) {
-    fireChargedShot(Math.min(1, chargeHoldTime / CHARGE_FULL_TIME));
-  }
-  chargeKey = false; chargeHoldTime = 0;
+  releaseCharge();
 }
 btnCharge.addEventListener('touchstart', chargeStart, { passive: false });
 btnCharge.addEventListener('touchend', chargeEnd, { passive: false });
@@ -220,156 +102,57 @@ btnCharge.addEventListener('mousedown', chargeStart);
 btnCharge.addEventListener('mouseup', chargeEnd);
 btnCharge.addEventListener('mouseleave', e => { if (chargeKey) chargeEnd(e); });
 
-// 音樂按鈕
-const btnMusic = document.getElementById('btn-music');
-function toggleMusic(ev) {
+// 音樂、暫停
+function tapMusic(ev) {
   ev.preventDefault();
   audio();
-  music.enabled = !music.enabled;
-  btnMusic.classList.toggle('off', !music.enabled);
+  music.toggle();
 }
-btnMusic.addEventListener('touchstart', toggleMusic, { passive: false });
-btnMusic.addEventListener('click', toggleMusic);
-
-// 暫停按鈕
-const btnPause = document.getElementById('btn-pause');
-function pauseTap(ev) {
+function tapPause(ev) {
   ev.preventDefault();
   audio();
   togglePause();
 }
-btnPause.addEventListener('touchstart', pauseTap, { passive: false });
-btnPause.addEventListener('click', pauseTap);
+btnMusic.addEventListener('touchstart', tapMusic, { passive: false });
+btnMusic.addEventListener('click', tapMusic);
+btnPause.addEventListener('touchstart', tapPause, { passive: false });
+btnPause.addEventListener('click', tapPause);
 
-// 切到背景自動暫停
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && inGameState() && !paused) { paused = true; }
-});
-
-// 阻止整頁 pinch zoom / double-tap zoom
+// 阻止整頁縮放
 document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('dblclick', e => e.preventDefault());
 
-// 輸入層：手指拖曳直接設目標 X，並用 PLAYER_SPEED*2.5 上限平滑追蹤
 function movePlayer(step) {
-  if (touchTargetX !== null) {
-    // 雙機時對齊「雙機中心」（雙機畫面寬度是 player.x±14）
-    const dx = touchTargetX - player.x;
-    const maxStep = PLAYER_SPEED * 2.5 * step;
-    player.x += Math.max(-maxStep, Math.min(maxStep, dx));
-  } else {
-    if (keys.left) player.x -= PLAYER_SPEED * step;
-    if (keys.right) player.x += PLAYER_SPEED * step;
-  }
+  steer(step);
 }
 
-// canvas 的 CSS 尺寸 = #game-area 裡最大的 3:4；不靠 CSS 的 width:auto，
-// 因為 fitCanvas() 會把 cv.width 改成 DPR 倍，intrinsic size 一變 auto 佈局就跟著跑
+// 畫布鋪滿；直拿時把遊戲場排在按鈕上面，橫拿時按鈕在兩側不佔高度
 function layoutCanvas() {
-  const area = document.getElementById('game-area');
-  const aw = area.clientWidth, ah = area.clientHeight;
+  const aw = gameArea.clientWidth, ah = gameArea.clientHeight;
   if (!aw || !ah) return;
-  const s = Math.min(aw / W, ah / H);
-  cv.style.width = Math.floor(W * s) + 'px';
-  cv.style.height = Math.floor(H * s) + 'px';
+  cv.style.width = aw + 'px';
+  cv.style.height = ah + 'px';
+  viewPad.touch = touchUI;
+  viewPad.bottom = touchUI && ah >= aw ? (controls.offsetHeight || 0) : 0;
 }
-function afterFrame() { updateChargeButton(); }
 
-function drawGameOver() {
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-  ctx.fillRect(0, H / 2 - 130, W, 278);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ff5577'; ctx.font = 'bold 30px "Courier New"';
-  ctx.fillText('GAME OVER', W / 2, H / 2 - 86);
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 18px "Courier New"';
-  ctx.fillText('SCORE  ' + score, W / 2, H / 2 - 50);
-  ctx.fillStyle = '#aaa'; ctx.font = '13px "Courier New"';
-  ctx.fillText('到達 STAGE ' + stage + '　擊落 ' + killCount + ' 隻', W / 2, H / 2 - 26);
-  const ch = chapterCfg();
-  ctx.fillStyle = ch.ui; ctx.font = '12px "Courier New"';
-  ctx.fillText('CH.' + (chapterIdx() + 1) + ' ' + ch.zh + ' ' + ch.name, W / 2, H / 2 - 6);
-  ctx.fillStyle = '#88ddff'; ctx.font = 'bold 13px "Courier New"';
-  ctx.fillText('命中率 ' + Math.round(accuracy() * 100) + '%　無傷過關 ' + perfectCount + ' 關', W / 2, H / 2 + 16);
-  if (score > sessionStartHi) {
-    ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 150) * 0.4;
-    ctx.fillStyle = '#ffe23a'; ctx.font = 'bold 18px "Courier New"';
-    ctx.fillText('★ NEW RECORD! ★', W / 2, H / 2 + 44);
-    ctx.globalAlpha = 1;
-  }
-  const d = diffCfg();
-  ctx.fillStyle = d.color; ctx.font = 'bold 13px "Courier New"';
-  ctx.fillText('難度 ' + d.zh, W / 2, H / 2 + 74);
-  ctx.fillStyle = '#aaa'; ctx.font = '14px "Courier New"';
-  ctx.fillText('點畫面回標題', W / 2, H / 2 + 104);
+function afterFrame() {
+  if (!touchUI) cv.style.cursor = inGameState() && !paused ? 'none' : 'default';
+  const label = paused ? '▶' : '❚❚';
+  if (btnPause.textContent !== label) btnPause.textContent = label;
+  btnMusic.classList.toggle('off', !music.enabled);
+  const on = chargeKey && chargeHoldTime > 0;
+  chargeFill.style.width = on ? Math.min(100, chargeHoldTime / CHARGE_FULL_TIME * 100) + '%' : '0%';
+  btnCharge.classList.toggle('ready', on && chargeHoldTime >= CHARGE_MIN_TIME);
+  btnCharge.classList.toggle('active', on);
 }
 
 function drawTitle() {
-  ctx.fillStyle = '#ffff66';
-  ctx.font = 'bold 42px "Courier New"';
-  ctx.textAlign = 'center';
-  ctx.fillText('小蜜蜂', W / 2, H / 2 - 110);
-  ctx.fillStyle = '#fff'; ctx.font = '16px "Courier New"';
-  ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 300) * 0.4;
-  ctx.fillText('TAP TO START', W / 2, H / 2 - 64);
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = '#888'; ctx.font = '12px "Courier New"';
-  ctx.fillText('拖曳 = 移動 + 連射　CHARGE = 蓄力', W / 2, H / 2 - 36);
-  ctx.fillStyle = '#ff85b2'; ctx.font = '11px "Courier New"';
-  ctx.fillText('★ 牽引光束　★ 雙機合體　★ 加分關　★ Boss 關', W / 2, H / 2 - 12);
-  ctx.fillStyle = '#66ddff';
-  ctx.fillText('★ 道具 P S T R B ♥　★ 每 30000 分送 1UP', W / 2, H / 2 + 6);
-  ctx.fillStyle = '#ff9ce0';
-  ctx.fillText('★ 6 章節　★ 5 種俯衝　★ 殲滅戰　★ Boss 二形態', W / 2, H / 2 + 24);
-  drawBestLine(H / 2 + 150);
-
-  // 難度選擇按鈕
-  ctx.fillStyle = '#aaa'; ctx.font = 'bold 11px "Courier New"';
-  ctx.fillText('選擇難度', W / 2, H / 2 + 50);
-  for (let i = 0; i < DIFF_KEYS.length; i++) {
-    const key = DIFF_KEYS[i], dd = DIFFICULTIES[key], r = diffButtonRect(i);
-    const sel = key === difficulty;
-    ctx.fillStyle = sel ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.03)';
-    ctx.fillRect(r.x, r.y, r.w, r.h);
-    ctx.strokeStyle = sel ? dd.color : '#444';
-    ctx.lineWidth = sel ? 2 : 1;
-    ctx.strokeRect(r.x, r.y, r.w, r.h);
-    ctx.fillStyle = sel ? dd.color : '#777';
-    ctx.font = 'bold 14px "Courier New"';
-    ctx.fillText(dd.zh, r.x + r.w / 2, r.y + 17);
-    ctx.font = '9px "Courier New"';
-    ctx.fillText(dd.label, r.x + r.w / 2, r.y + 31);
-  }
-  const d = diffCfg();
-  ctx.fillStyle = d.color; ctx.font = '11px "Courier New"';
-  ctx.fillText(d.desc, W / 2, H / 2 + 124);
-
-  const t = performance.now() / 1000;
-  const demoY = H / 2 + 205;
-  const types = ['boss', 'flagger', 'bee'];
-  for (let i = 0; i < 3; i++) {
-    const e = {
-      type: types[i], color: ENEMY_TYPES[types[i]].color, accent: ENEMY_TYPES[types[i]].accent,
-      x: W / 2 - 60 + i * 60, y: demoY + Math.sin(t * 2 + i) * 4,
-      w: 28, h: 22, wobble: t * 4 + i,
-      state: 'formation', attackT: 0, attackSide: 0, hasCaptured: false,
-    };
-    drawEnemy(e);
-  }
+  paintTitle(touchUI ? '點一下開始' : '點一下或按 Enter 開始',
+    touchUI ? ['手指左右拖：移動＋連射', '按住「蓄力」再放開：一砲打穿'] : ['滑鼠或 ← → 移動，空白連射，按住 Z 蓄力', '↑ ↓ 換玩法，← → 換難度']);
 }
-
-function updateChargeButton() {
-  const pauseLabel = paused ? '▶' : '⏸';
-  if (btnPause.textContent !== pauseLabel) btnPause.textContent = pauseLabel;
-  if (chargeKey && chargeHoldTime > 0) {
-    const level = Math.min(1, chargeHoldTime / CHARGE_FULL_TIME);
-    chargeFill.style.height = (level * 100) + '%';
-    btnCharge.classList.toggle('ready', chargeHoldTime >= CHARGE_MIN_TIME);
-    btnCharge.classList.add('active');
-  } else {
-    chargeFill.style.height = '0%';
-    btnCharge.classList.remove('ready');
-    btnCharge.classList.remove('active');
-  }
+function drawGameOver() {
+  paintOver(touchUI ? '點一下回標題' : '點一下或按 Enter 回標題');
 }
 
 </script>

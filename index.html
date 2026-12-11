@@ -2,163 +2,43 @@
 <html lang="zh-TW">
 <head>
 <meta charset="utf-8">
-<meta name="theme-color" content="#000000">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05060f">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>小蜜蜂</title>
 <style>
-  html, body {
-    margin: 0; padding: 0;
-    background: #000; color: #fff;
-    font-family: "Courier New", monospace;
-    height: 100%;
-    display: flex; align-items: center; justify-content: center;
-    overflow: hidden;
-  }
-  #wrap { display: flex; flex-direction: column; align-items: center; }
-  canvas {
-    width: 480px; height: 640px;   /* CSS 尺寸固定；像素數由 game.js 的 fitCanvas() 對齊 DPR */
-    border: 2px solid #333;
-    background: #000;
-  }
-  .hint { margin-top: 10px; color: #888; font-size: 12px; letter-spacing: 1px; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #05060f; overflow: hidden; }
+  canvas { position: fixed; left: 0; top: 0; display: block; background: #05060f; }
 </style>
 </head>
 <body>
-<div id="wrap">
-  <canvas id="game" width="480" height="640"></canvas>
-  <div class="hint">← → 移動　空白 射擊　Z 蓄力(放開射)　P 暫停　Enter 開始/重玩　M 音樂</div>
-</div>
-<script src="game.js?v=7"></script>
+<canvas id="game" width="480" height="640"></canvas>
+<script src="game.js?v=8"></script>
 <script>
 'use strict';
-// ===== 桌機平台層 =====（遊戲本體在 game.js，這裡只有鍵盤/滑鼠輸入與桌機專用畫面）
-const PAUSE_HINT = '按 P / ESC 或點畫面繼續';
+// ===== 桌機平台層 =====（遊戲本體在 game.js；手機版是 mobile.html）
+const PAUSE_HINT = '按 P 或點畫面繼續';
+bindKeys();
+bindPointer();
+pauseOnBlur();
 
-// ===== 輸入 =====
-window.addEventListener('keydown', e => {
-  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
-  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
-  if (e.key === ' ') { keys.fire = true; e.preventDefault(); }
-  if ((e.key === 'z' || e.key === 'Z') && !chargeKey) { chargeKey = true; chargeHoldTime = 0; e.preventDefault(); }
-  if (e.key === 'Enter') { if (state === 'start' || state === 'gameover') startGame(); }
-  if (e.key === 'm' || e.key === 'M') { music.enabled = !music.enabled; }
-  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') togglePause();
-  // 標題 / 結束畫面：←→ 切換難度
-  if ((state === 'start' || state === 'gameover') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-    const dir = e.key === 'ArrowLeft' ? -1 : 1;
-    setDifficulty(DIFF_KEYS[(DIFF_KEYS.indexOf(difficulty) + dir + DIFF_KEYS.length) % DIFF_KEYS.length]);
-    sfx.pause();
-  }
-});
-window.addEventListener('keyup', e => {
-  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
-  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
-  if (e.key === ' ') keys.fire = false;
-  if (e.key === 'z' || e.key === 'Z') {
-    const inGame = (state === 'playing' || state === 'boss' || state === 'challenge');
-    if (chargeKey && inGame && !paused && player.alive && chargeHoldTime >= CHARGE_MIN_TIME) {
-      fireChargedShot(Math.min(1, chargeHoldTime / CHARGE_FULL_TIME));
-    }
-    chargeKey = false; chargeHoldTime = 0;
-  }
-});
-
-// 滑鼠左右控制：游標在 canvas 範圍內時，玩家 X 跟隨游標
-window.addEventListener('mousemove', e => {
-  if (!player.alive || paused) return;
-  const rect = cv.getBoundingClientRect();
-  const scale = W / rect.width;
-  const x = (e.clientX - rect.left) * scale;
-  const pw = player.dual ? 42 : 14;
-  player.x = Math.max(pw, Math.min(W - pw, x));
-});
-// 滑鼠左鍵射擊（可選，跟空白鍵並存）；標題/結束畫面點擊 = 開始
-cv.addEventListener('mousedown', e => {
-  if (e.button !== 0) return;
-  if (paused) { togglePause(); return; }
-  if (state === 'start' || state === 'gameover') { startGame(); return; }
-  keys.fire = true;
-});
-cv.addEventListener('mouseup',   e => { if (e.button === 0) keys.fire = false; });
-
-// 切到背景自動暫停
-document.addEventListener('visibilitychange', () => { if (document.hidden && inGameState() && !paused) togglePause(); });
-window.addEventListener('blur', () => { if (inGameState() && !paused) togglePause(); });
-
-// 輸入層：鍵盤左右鍵。抽成 hook 是為了讓 update() 只存在於 game.js 一份。
 function movePlayer(step) {
-  if (keys.left) player.x -= PLAYER_SPEED * step;
-  if (keys.right) player.x += PLAYER_SPEED * step;
+  steer(step);
 }
-
-function layoutCanvas() {}   // CSS 固定 480×640，不用算
-function afterFrame() {}
-
-function drawGameOver() {
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-  ctx.fillRect(0, H / 2 - 130, W, 278);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#ff5577'; ctx.font = 'bold 30px "Courier New"';
-  ctx.fillText('GAME OVER', W / 2, H / 2 - 86);
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 18px "Courier New"';
-  ctx.fillText('SCORE  ' + score, W / 2, H / 2 - 50);
-  ctx.fillStyle = '#aaa'; ctx.font = '13px "Courier New"';
-  ctx.fillText('到達 STAGE ' + stage + '　擊落 ' + killCount + ' 隻', W / 2, H / 2 - 26);
-  const ch = chapterCfg();
-  ctx.fillStyle = ch.ui; ctx.font = '12px "Courier New"';
-  ctx.fillText('CH.' + (chapterIdx() + 1) + ' ' + ch.zh + ' ' + ch.name, W / 2, H / 2 - 6);
-  ctx.fillStyle = '#88ddff'; ctx.font = 'bold 13px "Courier New"';
-  ctx.fillText('命中率 ' + Math.round(accuracy() * 100) + '%　無傷過關 ' + perfectCount + ' 關', W / 2, H / 2 + 16);
-  if (score > sessionStartHi) {
-    ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 150) * 0.4;
-    ctx.fillStyle = '#ffe23a'; ctx.font = 'bold 18px "Courier New"';
-    ctx.fillText('★ NEW RECORD! ★', W / 2, H / 2 + 44);
-    ctx.globalAlpha = 1;
-  }
-  const d = diffCfg();
-  ctx.fillStyle = d.color; ctx.font = 'bold 13px "Courier New"';
-  ctx.fillText('難度 ' + d.zh + '（←→ 變更）', W / 2, H / 2 + 74);
-  ctx.fillStyle = '#aaa'; ctx.font = '14px "Courier New"';
-  ctx.fillText('Enter 或點畫面重玩', W / 2, H / 2 + 104);
+function layoutCanvas() {   // 整個視窗都是天空，遊戲場在中間
+  if (!window.innerWidth) return;
+  cv.style.width = window.innerWidth + 'px';
+  cv.style.height = window.innerHeight + 'px';
 }
-
+function afterFrame() {
+  cv.style.cursor = inGameState() && !paused ? 'none' : 'default';
+}
 function drawTitle() {
-  ctx.fillStyle = '#ffff66';
-  ctx.font = 'bold 42px "Courier New"';
-  ctx.textAlign = 'center';
-  ctx.fillText('小蜜蜂', W / 2, H / 2 - 80);
-  ctx.fillStyle = '#fff'; ctx.font = '14px "Courier New"';
-  ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 300) * 0.4;
-  ctx.fillText('Enter 或點畫面開始', W / 2, H / 2 - 38);
-  ctx.globalAlpha = 1;
-  const d = diffCfg();
-  ctx.fillStyle = d.color; ctx.font = 'bold 16px "Courier New"';
-  ctx.fillText(`◀ ${d.zh} ${d.label} ▶`, W / 2, H / 2 - 6);
-  ctx.fillStyle = '#888'; ctx.font = '11px "Courier New"';
-  ctx.fillText(`←→ 選難度：${d.desc}`, W / 2, H / 2 + 14);
-  ctx.fillStyle = '#888'; ctx.font = '12px "Courier New"';
-  ctx.fillText('移動 ←→/滑鼠　空白 連射　Z 蓄力　P 暫停　M 音樂', W / 2, H / 2 + 40);
-  ctx.fillStyle = '#ff85b2';
-  ctx.fillText('★ 牽引光束　★ 雙機合體　★ 加分關　★ Boss 關', W / 2, H / 2 + 60);
-  ctx.fillStyle = '#66ddff';
-  ctx.fillText('★ 道具 P S T R B ♥　★ 每 30000 分送 1UP', W / 2, H / 2 + 78);
-  ctx.fillStyle = '#ff9ce0';
-  ctx.fillText('★ 6 章節　★ 5 種俯衝　★ 護盾/自爆/狙擊/分裂　★ 殲滅戰', W / 2, H / 2 + 96);
-  drawBestLine(H / 2 + 172);
-
-  const t = performance.now() / 1000;
-  const demoY = H / 2 + 126;
-  const types = ['boss', 'flagger', 'bee'];
-  for (let i = 0; i < 3; i++) {
-    const e = {
-      type: types[i], color: ENEMY_TYPES[types[i]].color, accent: ENEMY_TYPES[types[i]].accent,
-      x: W / 2 - 60 + i * 60, y: demoY + Math.sin(t * 2 + i) * 4,
-      w: 28, h: 22, wobble: t * 4 + i,
-      state: 'formation', attackT: 0, attackSide: 0, hasCaptured: false,
-    };
-    drawEnemy(e);
-  }
+  paintTitle('點一下或按 Enter 開始', ['滑鼠或 ← → 移動，空白連射，按住 Z 蓄力', '↑ ↓ 換玩法，← → 換難度']);
+}
+function drawGameOver() {
+  paintOver('點一下或按 Enter 回標題');
 }
 
 </script>
