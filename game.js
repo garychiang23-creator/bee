@@ -79,7 +79,7 @@ const CHAPTERS = [
     dives: ['swoop', 'zigzag', 'loop', 'chase', 'flank'], variants: ['split', 'shield', 'kami', 'sniper'] },
 ];
 const STATS_KEY = 'bee_stats';
-const APP_VERSION = 'v8';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
+const APP_VERSION = 'v9';   // 與 sw.js 的 CACHE 版本同步；標題畫面會顯示，
                              // 「玩家說還是舊版」才有辦法判斷是哪一層卡住
 
 const POWERUP_TYPES = {
